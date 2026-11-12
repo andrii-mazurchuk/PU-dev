@@ -593,6 +593,53 @@ def test_a_cron_schedule_emits_once_and_names_its_cadence(
     assert not [e for e in first + again if "error" in e]
 
 
+def test_pause_switches_triggers_off_and_resume_skips_the_paused_slots(
+        store, body_store, tmp_path, monkeypatch):
+    """Pause all means triggers too (Andrey, 2026-11-12): nothing piles up
+    to expire, and the morning it covered is not run late on resume."""
+    from pu import control, notify, pipeline, sessions
+    from pathlib import Path
+
+    told = []
+    monkeypatch.setattr(notify, "notify_owner", lambda *a, **k: told.append(a))
+    trigger_store = triggers.TriggerStore(tmp_path / "triggers")
+    trigger_store.append(emitting(
+        name="morning",
+        source={"kind": "schedule", "cron": "0 9 * * *", "tz": "Europe/Warsaw"}))
+    day1 = lambda: datetime(2026, 10, 12, 7, 0, tzinfo=timezone.utc)
+    assert pipeline.emit_due_work(trigger_store, store, body_store, now=day1)
+
+    # Queued before the pause, expired during it: closed, but not news.
+    store.add("old work", kind="research", tags=["afk"], trigger="morning",
+              expires="2026-10-12T08:00:00+00:00")
+    control.set_paused(tmp_path, True, "testing")
+    day2 = lambda: datetime(2026, 10, 13, 7, 0, tzinfo=timezone.utc)
+    result = pipeline.tick(
+        store, body_store, sessions.SessionStore(tmp_path / "sessions"),
+        Path(__file__).resolve().parent.parent, tmp_path / "peers.json",
+        tmp_path / "cost_policy.json", now=day2,
+        tracker_path=tmp_path / "tracker.json", trigger_store=trigger_store,
+        session_runner=lambda **k: (_ for _ in ()).throw(AssertionError("ran")))
+    assert result.ran is False and not result.emitted
+    assert not [m for m in told if "expire" in m[1]], told
+    assert len(store.export("status:pending", "trigger:morning")) == 1, \
+        "day 1's task only; nothing new while paused"
+    assert store.export("status:completed", "+expired")
+
+    # Resumed on day 3 at 10:00 Warsaw: day 2 and day 3's 09:00 were off.
+    monkeypatch.setattr(control, "_now", lambda: "2026-10-14T08:00:00+00:00")
+    control.set_paused(tmp_path, False)
+    monkeypatch.setattr(control, "_now", lambda: "2026-10-14T09:00:00+00:00")
+    control.set_paused(tmp_path, False)  # a second resume keeps the first moment
+    resumed = control.resumed_at(tmp_path)
+    assert resumed == "2026-10-14T08:00:00+00:00"
+    later = lambda: datetime(2026, 10, 14, 8, 5, tzinfo=timezone.utc)
+    again = pipeline.emit_due_work(trigger_store, store, body_store, now=later,
+                                   resumed_at=resumed)
+    assert not [e for e in again if "task_uuid" in e], "caught up a paused slot"
+    assert trigger_store.cursor("morning")["fired_at"].startswith("2026-10-12")
+
+
 # -- the dry run ----------------------------------------------------------
 #
 # The one object here whose correctness cannot be read off its own record:

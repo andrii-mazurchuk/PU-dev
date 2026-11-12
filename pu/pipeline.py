@@ -587,7 +587,8 @@ def _expire_stale(store, moment: datetime, mcp_bridge_url: str | None,
             continue
         if deadline > moment:
             continue
-        why = ("sessions were switched off" if control.paused(state_dir)
+        paused = control.paused(state_dir)
+        why = ("sessions were switched off" if paused
                else "no session slot came free in time")
         store.annotate(task.uuid, f"expired: not started by {task.expires} "
                                   f"({why}), so never run")
@@ -597,6 +598,9 @@ def _expire_stale(store, moment: datetime, mcp_bridge_url: str | None,
             "work_expired", "task", task.uuid,
             f"not started by {task.expires}: {why}", title=task.description,
             detail={"trigger": task.trigger, "priority": task.priority})
+        if paused:
+            # The owner switched it off; work not running is not news.
+            continue
         notify.notify_owner(
             mcp_bridge_url,
             f"pu let a task expire unrun: it waited past its trigger's "
@@ -844,23 +848,24 @@ def _tick(
     if usage_blocked:
         return TickResult(ran=False, reason=usage_blocked)
 
-    # Step 4. Past the gates, so a blocked unit has changed nothing; before
-    # selection, so work a trigger just created is selectable on this tick.
-    emitted = emit_due_work(trigger_store, store, body_store, now)
-
     # Trigger work that waited past its stale_after is not worth starting.
     # Swept here, whether or not sessions are switched on: it goes stale
-    # either way.
+    # either way -- but only told about when it was meant to run.
     _expire_stale(store, moment, mcp_bridge_url, tracker_path.parent)
 
-    # The kill switch. After triggers, so work keeps being created and
-    # nothing is lost while paused; before selection, so nothing launches.
+    # The kill switch. Before triggers: paused means everything is off, so
+    # no work piles up to go stale and be reported (Andrey, 2026-11-12).
     pause = control.paused(tracker_path.parent)
     if pause:
         return TickResult(
-            ran=False, emitted=emitted,
+            ran=False,
             reason=f"paused since {pause.get('since')}"
                    + (f": {pause['reason']}" if pause.get("reason") else ""))
+
+    # Step 4. Past the gates, so a blocked unit has changed nothing; before
+    # selection, so work a trigger just created is selectable on this tick.
+    emitted = emit_due_work(trigger_store, store, body_store, now,
+                            resumed_at=control.resumed_at(tracker_path.parent))
 
     # The ceiling, checked inside the lock like the gates: a launch decided
     # here is a launch counted here.
@@ -1191,12 +1196,18 @@ def emit_due_work(
     trigger_store, store: taskstore.TaskStore, body_store: bodies.BodyStore,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     fetch=None,
+    resumed_at: str | None = None,
 ) -> tuple[dict[str, Any], ...]:
     """Evaluate every enabled trigger; create a task for each that fired.
 
     Returns one record per trigger that did something, for the tick to
     report. A trigger that raises does not stop the others: one unusable
     regex would otherwise silence every watch in the unit.
+
+    `resumed_at` is when the unit was last switched back on. A schedule
+    whose last fire is older is evaluated from that moment instead, so a
+    pause is not caught up on resume: the windows it covered were off,
+    not missed.
     """
     if trigger_store is None:
         return ()
@@ -1223,8 +1234,14 @@ def emit_due_work(
             _attempt["retry_after"] = result[2] if len(result) > 2 else None
             return result
 
+        seen_from = cursor
+        last = cursor.get("fired_at")
+        if (resumed_at and last and trigger["source"]["kind"] == "schedule"
+                and datetime.fromisoformat(last) < datetime.fromisoformat(resumed_at)):
+            # Evaluated only: the stored cursor keeps its real last fire.
+            seen_from = dict(cursor, fired_at=resumed_at)
         try:
-            evaluation = triggers.evaluate(trigger, cursor, now=now,
+            evaluation = triggers.evaluate(trigger, seen_from, now=now,
                                            fetch=recording)
         except triggers.TriggerError as exc:
             # ponytail: reported in the tick result and nowhere else, so a

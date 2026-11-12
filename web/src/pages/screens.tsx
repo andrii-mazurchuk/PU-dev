@@ -248,7 +248,7 @@ function PauseAll({ block }: { block?: string }) {
     <div className="flex items-center gap-3">
       <span className="whitespace-nowrap text-sm text-foreground">Pause all</span>
       <StateSwitch name="Pause all" state={paused ? "on" : "off"} pending={pending !== undefined} disabledReason={block} error={error} onChange={on => (on ? setAsk(true) : set(false))} />
-      <ConfirmDialog open={ask} title="Pause every session?" body="pu stops starting new sessions. Sessions already running finish." confirmLabel="Pause all" onConfirm={() => set(true)} onCancel={() => setAsk(false)} />
+      <ConfirmDialog open={ask} title="Pause everything?" body="Triggers stop firing and pu starts no new sessions. Sessions already running finish. On resume, missed schedules are skipped." confirmLabel="Pause all" onConfirm={() => set(true)} onCancel={() => setAsk(false)} />
     </div>
   )
 }
@@ -278,7 +278,7 @@ function SessionsBody({ behind = false }: { behind?: boolean }) {
           <Panel data-block="controls" title="Controls">
             <PauseAll block={block} />
             <KeyValue rows={[["Max concurrent", <MaxConcurrent key="m" />], ["Running now", F.RUNNING.length ? <span key="r" className="flex flex-col">{F.RUNNING.map(r => <a key={r.taskId} href={`#/task?id=${r.taskId}`} className="underline underline-offset-4">{r.type} · {r.elapsed}</a>)}</span> : "nothing"]]} />
-            <p className="m-0 text-xs text-muted-foreground">Pause stops new starts; running sessions finish.</p>
+            <p className="m-0 text-xs text-muted-foreground">Pause stops triggers and new starts; running sessions finish.</p>
           </Panel>
           <Panel data-block="session-attention" title={`Needs a look · ${F.NEEDS_A_LOOK.length}`}>
             <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">

@@ -495,7 +495,7 @@ TOOLS = [
     },
     {
         "name": "set_paused",
-        "description": "The kill switch. While paused, triggers still fire and create their work, but no session starts. Pausing one session type is write_session_type with enabled false instead. A running session is left to finish.",
+        "description": "The kill switch. While paused, triggers are not evaluated and no session starts; on resume, schedules do not catch up on the paused windows. Pausing one session type is write_session_type with enabled false instead. A running session is left to finish.",
         "method": "POST",
         "path": "/pause",
         "input_schema": {
@@ -630,7 +630,7 @@ ACTIONS = [
     },
     {
         "name": "set_paused",
-        "description": "Pause or resume every new session start. Running sessions finish.",
+        "description": "Pause or resume everything: triggers and new session starts. Running sessions finish.",
         "method": "POST",
         "path": "/pause",
         "input_schema": {

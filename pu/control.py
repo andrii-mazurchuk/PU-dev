@@ -1,9 +1,10 @@
 """Two operator facts kept in private storage: the kill switch, and the
 why-not log.
 
-**The kill switch** is one flag. While it is set the tick still evaluates
-triggers -- cursors keep moving and work is still created, so nothing is
-lost while paused -- but it launches nothing. Pausing one session type is
+**The kill switch** is one flag. While it is set nothing happens: no
+trigger is evaluated, no work is created, nothing launches. On resume a
+schedule does not catch up on the windows the pause covered; a watch
+sees whatever its source holds then. Pausing one session type is
 already `enabled: false` on its record. Whether pressing this must be
 human-only falls under the standards ticket on human-only endpoints; a
 pause is the safe direction, so it is not held back waiting for that.
@@ -53,9 +54,30 @@ def paused(state_dir: Path | None) -> dict[str, Any] | None:
     return record if isinstance(record, dict) and record.get("paused") else None
 
 
+def resumed_at(state_dir: Path | None) -> str | None:
+    """When the switch was last turned back on, else None."""
+    if state_dir is None:
+        return None
+    try:
+        record = json.loads((Path(state_dir) / PAUSE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(record, dict) and not record.get("paused"):
+        return record.get("since")
+    return None
+
+
 def set_paused(state_dir: Path, value: bool, reason: str = "") -> dict[str, Any]:
-    record = {"paused": bool(value), "since": _now(), "reason": reason or ""}
     path = Path(state_dir) / PAUSE_FILE
+    try:
+        current = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        current = None
+    # Pressing the same side twice keeps the original moment: a second
+    # "resume" must not swallow schedules missed since the first.
+    since = (current.get("since") if isinstance(current, dict)
+             and bool(current.get("paused")) == bool(value) else None) or _now()
+    record = {"paused": bool(value), "since": since, "reason": reason or ""}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record), encoding="utf-8")
     return record
