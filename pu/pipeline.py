@@ -887,6 +887,8 @@ def _tick(
             unit_root / "session_types", store=type_store)
     except session_types_mod.SessionTypeError as exc:
         return TickResult(ran=False, reason=str(exc), emitted=emitted)
+    off = session_types_mod.switched_off(type_store)
+    waiting: set[str] = set()
 
     for candidate in store.runnable():
         # A runtime-authored type claiming this task's kind and tags wins
@@ -894,7 +896,12 @@ def _tick(
         # default-deny through `records.SESSION_TYPE_FOR_KIND`: a claim
         # chooses *which* session runs an already-runnable task, and cannot
         # make a new kind runnable.
-        stype = session_types_mod.for_task(types, candidate)
+        stype = session_types_mod.for_task({**off, **types}, candidate)
+        if stype is not None and stype.name in off:
+            # Its type is switched off: the task waits rather than running
+            # under the kind's default instructions (ticket 5c16919e).
+            waiting.add(stype.name)
+            continue
         if stype is None:
             # A kind whose session type has no directory. Skipped and said
             # out loud rather than silently passed over.
@@ -1003,7 +1010,11 @@ def _tick(
                 if type_store is not None else None),
             task_uuid=candidate.uuid, marker=marker, emitted=emitted)
 
-    return TickResult(ran=False, reason="nothing runnable", emitted=emitted)
+    return TickResult(
+        ran=False, emitted=emitted,
+        reason="nothing runnable" + (
+            f"; waiting on switched-off types: {', '.join(sorted(waiting))}"
+            if waiting else ""))
 
 
 def _run_claimed(
@@ -1024,7 +1035,7 @@ def _run_claimed(
     if instructions:
         prompt = "\n\n---\n\n".join([instructions, prompt])
 
-    bridge = mcp_bridge_url if stype.reaches_peers else None
+    bridge = mcp_bridge_url
     extra: dict[str, Any] = {}
     if stype.mcp_servers:
         try:
@@ -1049,7 +1060,7 @@ def _run_claimed(
             allowed_tools=stype.allowed_tools,
             model=stype.model,
             # Holonic is attached to every queue session (hard-coded for
-            # now); see session_types.NO_PEER_REACH.
+            # now); see the ponytail note in session_types.
             mcp_bridge_url=bridge,
             **extra,
         )

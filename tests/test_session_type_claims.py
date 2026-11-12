@@ -26,9 +26,9 @@ class FakeTask:
 
 @pytest.fixture
 def types(tmp_path):
-    """The three committed directories, plus whatever a test writes."""
+    """The committed directories, plus whatever a test writes."""
     committed = tmp_path / "committed"
-    for name in ("ask", "execution", "research"):
+    for name in ("execution", "research"):
         (committed / name).mkdir(parents=True)
         (committed / name / "CLAUDE.md").write_text("x\n", encoding="utf-8")
     store = typestore.TypeStore(tmp_path / "state")
@@ -138,12 +138,8 @@ def test_a_runtime_type_answers_its_properties_from_its_grant(types):
 
     found = build()
     assert found["builder"].runs_in_target_repo is True
-    assert found["builder"].reaches_peers is True
     assert found["builder"].model == "opus"
     assert found["looker"].runs_in_target_repo is False
-    # Every queue session reaches holonic MCP, whatever its grant; grants
-    # are local tools only (pu vision, 2026-10-24).
-    assert found["looker"].reaches_peers is True
     assert found["looker"].model is None
 
 
@@ -237,3 +233,38 @@ def test_a_type_whose_role_vanished_is_switched_off_and_runs_nothing(
     assert type_store.get("brief")["enabled"] is False
     # Nothing ran under the role that no longer exists.
     assert all(k["cwd"].name != "brief" for k in calls)
+
+
+def test_a_task_whose_type_is_off_waits_and_runs_once_it_is_on(
+        store, body_store, tmp_path, monkeypatch):
+    """Switching a type off means "stop running this", not "run this under
+    the kind's default instructions" (ticket 5c16919e)."""
+    from pathlib import Path
+
+    from pu import pipeline, roles, runner, sessions
+
+    monkeypatch.setattr(roles, "fetch", lambda url, timeout=3.0: {"system": ""})
+    type_store = typestore.TypeStore(tmp_path / "state")
+    record = {"name": "brief", "purpose": "p", "prompt": "x\n", "grant": "read",
+              "origin": "authored", "enabled": False,
+              "claims": {"kind": "research", "tags": ["brief"]}}
+    type_store.append(record)
+    store.add("brief me", tags=["afk", "brief"], kind="research")
+
+    calls = []
+
+    def tick():
+        return pipeline.tick(
+            store, body_store, sessions.SessionStore(tmp_path / "s"),
+            Path(__file__).resolve().parent.parent,
+            tmp_path / "peers.json", tmp_path / "cost_policy.json",
+            session_runner=lambda **k: calls.append(k) or runner.SessionResult(0, text="x"),
+            tracker_path=tmp_path / "tracker.json", type_store=type_store)
+
+    waited = tick()
+    assert not calls, "ran under the built-in research type"
+    assert waited.ran is False and "brief" in waited.reason
+
+    type_store.append(dict(record, enabled=True))
+    assert tick().ran is True
+    assert calls[0]["cwd"].name == "brief"

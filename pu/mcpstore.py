@@ -19,7 +19,7 @@ placeholder, filled in from pu's own environment at launch. A literal
 token in a header is refused, because this log is kept forever.
 
 `mcp-bridge` is reserved: holonic MCP is attached to every session under
-that name, hard-coded for now (see session_types.NO_PEER_REACH).
+that name, hard-coded for now (see the ponytail note in session_types).
 """
 
 from __future__ import annotations
