@@ -58,6 +58,7 @@ from pu import (
     repo_setup,
     report as report_mod,
     roles as roles_mod,
+    stats as stats_mod,
     runner as runner_mod,
     session_types as session_types_mod,
     sessions as sessions_mod,
@@ -1110,6 +1111,10 @@ def _queued_seconds(task: records.Task, started: datetime) -> float | None:
     return max(0.0, round((started - entry).total_seconds(), 3))
 
 
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens",
+              "cache_creation_input_tokens")
+
+
 def _record_run(session_store, peers_path, task, stype, prompt, result,
                 outcome, detail, failure_class=None, queued=None) -> None:
     """Every attempt, recorded the same way: the local run record (pu's
@@ -1131,17 +1136,25 @@ def _record_run(session_store, peers_path, task, stype, prompt, result,
     }
     session_store.record(task.uuid, name, prompt, result, outcome, detail,
                          agent_role=role, extra={**header, **report.as_record()})
+    # The cross-unit session_run convention (mu-logs vision Q4a, Andrey
+    # 2026-11-29): shared names so mu-logs rolls every unit up the same way.
+    # pu's own word rides in outcome_detail; the local record above keeps it.
     logs_client.record_session_run(
         peers_path,
         source_unit=UNIT_NAME,
-        outcome=outcome,
-        duration_seconds=(result.duration_ms / 1000.0) if result.duration_ms else None,
-        cost=result.cost_usd,
+        outcome="success" if outcome in stats_mod.SUCCESS else "failure",
+        duration_seconds=(result.duration_ms or 0) / 1000.0,
+        cost=result.cost_usd or 0.0,
         extra={
-            "session_type": name, "task_uuid": task.uuid, "agent_role": role,
-            "trigger": task.trigger, "tokens": dict(result.tokens),
-            "num_turns": result.num_turns, "report_outcome": report.outcome,
-            "needs_human": report.needs_human, **header,
+            "session_type": name, "agent_role": role,
+            "outcome_detail": outcome,
+            "num_turns": result.num_turns or 0,
+            "usage": {k: (result.tokens or {}).get(k, 0) for k in USAGE_KEYS},
+            "model": result.models_used[-1] if result.models_used else "unknown",
+            "tool_calls": list(result.tool_calls),
+            "permission_denials": list(result.permission_denials),
+            "report": report.sections(),
+            "task_uuid": task.uuid, "trigger": task.trigger, **header,
         },
     )
 

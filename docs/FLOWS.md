@@ -177,7 +177,13 @@ Then two records are written, in this order:
    `session_run` entry to whichever peer declares `log_write`. Also
    best-effort, and degrading is the *normal* case before registration:
    no `peers.json` → no peer → `False`, silently. Nothing is retried and
-   nothing is buffered.
+   nothing is buffered. The payload follows the cross-unit session_run
+   convention (mu-logs vision, 2026-11-29). `outcome` is `success` or
+   `failure`, and pu's own word goes in `outcome_detail`. It also carries
+   `session_type`, `agent_role`, `duration_seconds`, `cost` (0, never
+   null), `num_turns`, `usage`, `model`, `tool_calls`,
+   `permission_denials`, `failure_class`, and `report` with the six
+   fields. pu's local record keeps its own words and `tokens`.
 
 ---
 

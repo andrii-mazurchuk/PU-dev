@@ -62,6 +62,19 @@ class Report:
     outcome: str | None
     needs_human: str | None
     structured: bool
+    fields: dict = dataclasses.field(default_factory=dict)
+
+    def sections(self) -> dict:
+        """The six fields by snake_case name -- the shape mu-logs carries.
+        `outcome` and `needs_human` are the normalised readings."""
+        return {
+            "goal": self.fields.get("GOAL"),
+            "actions": self.fields.get("ACTIONS"),
+            "reasoning": self.fields.get("REASONING"),
+            "evidence": self.fields.get("EVIDENCE"),
+            "needs_human": self.needs_human,
+            "outcome": self.outcome,
+        }
 
     def as_record(self) -> dict:
         return {
@@ -102,5 +115,6 @@ def parse(text: str | None) -> Report:
         outcome=outcome,
         needs_human=needs_human,
         structured=outcome is not None and all(f in found for f in FIELDS),
+        fields=found,
     )
 

@@ -83,3 +83,53 @@ def test_the_run_record_is_the_report(store, body_store, tmp_path):
     assert run["started_by"] == "trigger:price-watch"
     assert run["session_type_version"] and len(run["session_type_version"]) == 12
     assert run["agent_role"] == "system"
+
+
+def test_the_mu_logs_entry_follows_the_cross_unit_convention(
+        store, body_store, tmp_path, monkeypatch):
+    """mu-logs vision Q4a (Andrey, 2026-11-29): required names, a binary
+    outcome with pu's own word beside it, and the six report fields."""
+    sent = {}
+    monkeypatch.setattr(pipeline.logs_client, "record_session_run",
+                        lambda peers, **kw: sent.update(kw) or True)
+    store.add("what does it cost", tags=["afk"], kind="research")
+    pipeline.tick(
+        store, body_store, sessions.SessionStore(tmp_path / "sessions"),
+        UNIT_ROOT, tmp_path / "peers.json", tmp_path / "cost_policy.json",
+        session_runner=lambda **k: runner.SessionResult(
+            0, text=WELL_FORMED, cost_usd=None, is_error=False, num_turns=3,
+            duration_ms=2500, models_used=("a", "b"),
+            tokens={"input_tokens": 1, "output_tokens": 2,
+                    "cache_read_input_tokens": 3,
+                    "cache_creation_input_tokens": 4, "thinking_tokens": 5}),
+    )
+    extra = sent["extra"]
+    assert sent["outcome"] == "success" and sent["cost"] == 0
+    assert sent["duration_seconds"] == 2.5
+    assert extra["outcome_detail"] in ("resolved", "resolved_unstructured")
+    assert extra["session_type"] == "research" and extra["agent_role"] == "system"
+    assert extra["num_turns"] == 3 and extra["model"] == "b"
+    assert extra["usage"] == {"input_tokens": 1, "output_tokens": 2,
+                              "cache_read_input_tokens": 3,
+                              "cache_creation_input_tokens": 4}
+    assert "tokens" not in extra and "report_outcome" not in extra
+    assert extra["report"] == {
+        "goal": "say what it costs", "actions": "read the price page",
+        "reasoning": "it is the only source", "evidence": "the page says free",
+        "needs_human": None, "outcome": "done"}
+
+
+def test_a_failed_run_reaches_mu_logs_as_failure_with_its_word(
+        store, body_store, tmp_path, monkeypatch):
+    sent = {}
+    monkeypatch.setattr(pipeline.logs_client, "record_session_run",
+                        lambda peers, **kw: sent.update(kw) or True)
+    store.add("what does it cost", tags=["afk"], kind="research")
+    pipeline.tick(
+        store, body_store, sessions.SessionStore(tmp_path / "sessions"),
+        UNIT_ROOT, tmp_path / "peers.json", tmp_path / "cost_policy.json",
+        session_runner=lambda **k: runner.SessionResult(1, text=""),
+    )
+    assert sent["outcome"] == "failure"
+    assert sent["extra"]["outcome_detail"] == "failed"
+    assert sent["extra"]["model"] == "unknown" and sent["extra"]["num_turns"] == 0
