@@ -155,6 +155,9 @@ async function act(path: string, body: object, refresh = true): Promise<any> {
 /** The owner's edit door: the fields the form shows are changed, everything else is kept, and a live record stays on. */
 export const editType = (name: string, patch: object) => act(`session-types/${encodeURIComponent(name)}/edit`, patch)
 export const editTrigger = (name: string, patch: object) => act(`triggers/${encodeURIComponent(name)}/edit`, patch)
+/** Delete retires the record in pu: gone from the listings, history kept. */
+export const deleteType = (name: string) => act(`session-types/${encodeURIComponent(name)}/delete`, {})
+export const deleteTrigger = (name: string) => act(`triggers/${encodeURIComponent(name)}/delete`, {})
 /** Previews: pu writes nothing, so nothing is re-read. */
 export const dryRunType = (draft: object) => act("session-types/dry-run", draft, false)
 export const dryRunTrigger = (draft: object) => act("triggers/dry-run", draft, false)

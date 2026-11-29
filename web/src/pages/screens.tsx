@@ -11,6 +11,7 @@ import { StateBlock, type BlockState } from "@/components/ui/state-block"
 import { StateSwitch } from "@/components/ui/state-switch"
 import { SidePanel } from "@/components/ui/side-panel"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { DeleteRecord } from "@/components/ui/delete-record"
 import { TypeForm, TriggerForm, type Wrap } from "./forms"
 import { TaskGraph, type GraphMap } from "@/components/ui/task-graph"
 import { LiveGraph } from "@/components/ui/live-graph"
@@ -340,6 +341,7 @@ function TypePanel() {
           onDryRun={d => said(F.dryRunType(d).then(r => `Would run on ${r.model ?? "the CLI default"} as ${r.agent_role}, grant ${r.grant}, in ${r.cwd}; allowed: ${allowedOf(r.argv)}. Nothing written, nothing launched.`))}
           onCancel={() => go(back)}
           between={!isNew && <Panel data-block="type-runs" title={`Recent runs · 7 days: ${t.runs} · ${F.usd(t.cost)}`} framed={false}>{F.RUNS.filter(r => r.type === t.name).map(r => <a key={r.id} href={`#/run?id=${r.id}&from=sessions`} className={`${link} text-sm`}>{r.at} · {r.outcome} · {r.cost}</a>)}</Panel>} />
+        {!isNew && F.TYPE_RECORDS[t.name]?.origin === "authored" && <div data-block="delete"><DeleteRecord kind="type" name={t.name} disabledReason={editBlock(state)} onDelete={() => F.deleteType(t.name).then(() => go(back))} /></div>}
       </SidePanel>
     </>
   )
@@ -360,6 +362,7 @@ function TriggerPanel() {
             : `Fetched ${r.fetched} item(s), ${r.fresh} new, ${r.matched_total} matching; it ${r.fired ? `would create 1 task: "${r.would_create?.title ?? ""}"` : "would not fire"}. Nothing written.`))}
           onCancel={() => go(back)}
           health={!isNew && <Panel data-block="health" title="Health"><KeyValue rows={[["Now", t.health], ["Fires 7 days", String(t.fires)], ["Expired 30 days", String(t.expired)]]} /></Panel>} />
+        {!isNew && <div data-block="delete"><DeleteRecord kind="trigger" name={t.name} disabledReason={block} onDelete={() => F.deleteTrigger(t.name).then(() => go(back))} /></div>}
       </SidePanel>
     </>
   )

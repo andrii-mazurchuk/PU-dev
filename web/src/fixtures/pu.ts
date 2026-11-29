@@ -133,7 +133,7 @@ export const FIXTURE_NOTE = "Run figures are a fixture: what pu shows once the 5
 
 // The records as pu holds them (GET session-types / triggers), which the edit forms start from. Shapes match pu's
 // API (pu web/src/lib/live.ts ApiType / ApiTrigger), so the forms port with only their save and dry-run calls swapped.
-export type ApiType = { name: string; purpose?: string; prompt?: string; mcp_servers?: string[]; agent_role?: string; grant: string; model?: string; claims?: { kind?: string; tags?: string[] }; plugins?: string[] }
+export type ApiType = { name: string; purpose?: string; prompt?: string; mcp_servers?: string[]; agent_role?: string; grant: string; model?: string; claims?: { kind?: string; tags?: string[] }; plugins?: string[]; origin?: string }
 export type ApiTrigger = { name: string; purpose?: string; source: { kind: string; url?: string; every_seconds?: number; cron?: string; tz?: string; items_path?: string; id_path?: string }; emits?: { kind?: string; tags?: string[]; priority?: string; title?: string; afk?: boolean; stale_after_seconds?: number }; predicate?: [string, string, unknown][] }
 const CLAIMS: Record<string, [string, string[]]> = { "morning-brief": ["task", ["brief"]], "hn-watch": ["research", ["hn"]], "job-watch": ["research", ["jobs"]], "pu-self-review": ["task", ["review"]], "ai-news": ["research", ["news"]], "mu-spec.verify-layer": ["execution", ["verify"]], execution: ["execution", []], research: ["research", []], intake: ["task", ["intake"]] }
 export const TYPE_RECORDS: Record<string, ApiType> = Object.fromEntries(TYPES.map(t => [t.name, {
