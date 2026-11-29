@@ -25,7 +25,6 @@ function DeleteRecord({ kind, name, onDelete, disabledReason, pending: startPend
       <Button variant="outline" size="sm" disabled={pending || !!disabledReason} aria-busy={pending || undefined} aria-invalid={!!error || undefined}
         aria-describedby={error ? errorId : undefined} title={disabledReason} onClick={() => setAsk(true)}>Delete {noun}</Button>
       {pending && <span role="status" className="text-xs text-muted-foreground">Deleting…</span>}
-      {disabledReason && <span className="text-xs text-muted-foreground">{disabledReason}</span>}
       {error && <span id={errorId} role="alert" className="text-sm text-foreground">{error}</span>}
       <ConfirmDialog open={ask} title={`Delete ${name}?`} body={AFTER[kind]} confirmLabel={`Delete ${noun}`} onConfirm={run} onCancel={() => setAsk(false)} />
     </div>
