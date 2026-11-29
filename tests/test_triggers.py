@@ -964,3 +964,20 @@ def test_a_retired_name_can_be_taken_again(tmp_path):
     assert [t["name"] for t in service.list_triggers(store)["triggers"]] \
         == ["posts"]
     assert store.cursor("posts")["seen"] == ["a"]
+
+
+def test_a_deleted_trigger_is_gone_from_listings_and_never_evaluated(tmp_path):
+    """Andrey, 2026-11-29. A delete is a rename's retirement with no new
+    name: the history stays in the log, the trigger stops existing."""
+    from pu import service
+
+    store = triggers.TriggerStore(tmp_path)
+    store.append(emitting(enabled=True))
+    service.delete_trigger(store, "posts")
+
+    assert store.enabled() == []
+    assert service.list_triggers(store)["triggers"] == []
+    with pytest.raises(service.ServiceError):
+        service.delete_trigger(store, "posts")
+    with pytest.raises(service.ServiceError):
+        service.delete_trigger(store, "nobody")

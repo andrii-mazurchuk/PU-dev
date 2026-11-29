@@ -292,7 +292,7 @@ def switched_off(store) -> dict[str, SessionType]:
         return {}
     return {name: SessionType(name=name, dir=store.dirs / name, record=record)
             for name, record in store.current().items()
-            if not record.get("enabled")}
+            if not record.get("enabled") and not record.get("retired")}
 
 
 def for_task(types: dict[str, SessionType], task) -> SessionType | None:

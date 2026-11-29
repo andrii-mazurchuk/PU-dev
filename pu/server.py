@@ -609,6 +609,20 @@ ACTIONS = [
         },
     },
     {
+        "name": "delete_session_type",
+        "description": "Delete one authored session type. It leaves every listing and its tasks stop waiting on it; its past runs stay recorded. Built-in and declared types are refused.",
+        "method": "POST",
+        "path": "/session-types/{name}/delete",
+        "input_schema": {"type": "object"},
+    },
+    {
+        "name": "delete_trigger",
+        "description": "Delete one trigger. It is never evaluated again and leaves every listing; the tasks it already created stay.",
+        "method": "POST",
+        "path": "/triggers/{name}/delete",
+        "input_schema": {"type": "object"},
+    },
+    {
         "name": "set_paused",
         "description": "Pause or resume everything: triggers and new session starts. Running sessions finish.",
         "method": "POST",
@@ -1044,6 +1058,16 @@ def make_handler(
                               else service.rename_session_type)
                     return self._json(200, rename(
                         target, parts[1], payload.get("to") or ""))
+
+                if (len(parts) == 3 and parts[2] == "delete"
+                        and parts[0] in ("triggers", "session-types")):
+                    target = (trigger_store if parts[0] == "triggers"
+                              else type_store)
+                    if target is None:
+                        return self._json(503, {"error": "no store wired"})
+                    delete = (service.delete_trigger if parts[0] == "triggers"
+                              else service.delete_session_type)
+                    return self._json(200, delete(target, parts[1]))
 
                 if parts == ["mcp-servers"]:
                     if type_store is None:

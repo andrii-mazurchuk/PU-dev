@@ -711,6 +711,33 @@ def rename_trigger(trigger_store, name: str, to: str) -> dict[str, Any]:
     return written
 
 
+def _deleted(store, name: str, kind: str) -> dict[str, Any]:
+    """A delete is a rename's retirement with no new name (Andrey,
+    2026-11-29): one final `retired` line, so the thing stops existing
+    while the append-only log keeps its history, and the name is free."""
+    record = store.get(_require(name, "name"))
+    if record is None or record.get("retired"):
+        raise ServiceError(f"no {kind} named {name!r}")
+    return store.append({**{k: v for k, v in record.items() if k != "enabled"},
+                         "enabled": False, "retired": True})
+
+
+def delete_session_type(type_store, name: str) -> dict[str, Any]:
+    """Delete an authored session type. A committed directory is not in the
+    store and a declared type belongs to its unit, so both are refused."""
+    current = type_store.get(_require(name, "name"))
+    if current is not None and current.get("origin", "authored") != "authored":
+        raise ServiceError(
+            f"{name} is declared by its unit; delete it there, not here")
+    return _deleted(type_store, name, "session type")
+
+
+def delete_trigger(trigger_store, name: str) -> dict[str, Any]:
+    """Delete a trigger. Its cursor stays, so a trigger re-created under the
+    same name does not re-report what its source still serves."""
+    return _deleted(trigger_store, name, "trigger")
+
+
 def _require_servers(record: dict[str, Any], type_store) -> None:
     """A type may attach only servers the registry holds. Attaching one is
     an edit like any other, so on a live type the activation rules have

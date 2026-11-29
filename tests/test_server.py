@@ -743,6 +743,14 @@ def test_the_rename_routes_answer_and_the_old_name_leaves_the_listing(base_url):
     _, listed = get(f"{base_url}/triggers")
     assert [t["name"] for t in listed["triggers"]] == ["nightly"]
 
+    status, _ = post(f"{base_url}/triggers/nightly/delete", {})
+    assert status == 200
+    _, listed = get(f"{base_url}/triggers")
+    assert listed["triggers"] == []
+    with pytest.raises(HTTPError) as excinfo:
+        post(f"{base_url}/triggers/nightly/delete", {})
+    assert excinfo.value.code == 400
+
 
 def test_the_actions_manifest_declares_only_the_switches_and_none_are_tools(base_url):
     """The node forwards a dashboard POST only to a path declared here; the
@@ -751,8 +759,9 @@ def test_the_actions_manifest_declares_only_the_switches_and_none_are_tools(base
     _, doc = get(f"{base_url}/actions")
     assert doc["unit"] == "pu"
     assert sorted(a["path"] for a in doc["actions"]) == [
-        "/pause", "/session-types/dry-run", "/session-types/{name}/edit",
-        "/session-types/{name}/enabled", "/triggers/dry-run",
+        "/pause", "/session-types/dry-run", "/session-types/{name}/delete",
+        "/session-types/{name}/edit", "/session-types/{name}/enabled",
+        "/triggers/dry-run", "/triggers/{name}/delete",
         "/triggers/{name}/edit", "/triggers/{name}/enabled"]
     assert all(a["method"] == "POST" for a in doc["actions"])
     # Pausing is also an agent tool -- the kill switch -- and the standard
@@ -763,7 +772,9 @@ def test_the_actions_manifest_declares_only_the_switches_and_none_are_tools(base
     assert not offered & {"set_session_type_enabled", "set_trigger_enabled",
                           "/session-types/{name}/enabled", "/triggers/{name}/enabled",
                           "edit_session_type", "edit_trigger",
-                          "/session-types/{name}/edit", "/triggers/{name}/edit"}
+                          "/session-types/{name}/edit", "/triggers/{name}/edit",
+                          "delete_session_type", "delete_trigger",
+                          "/session-types/{name}/delete", "/triggers/{name}/delete"}
 
 
 def test_an_owner_edit_keeps_a_live_type_on_and_keeps_what_it_did_not_send(base_url):
