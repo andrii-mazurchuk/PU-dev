@@ -192,3 +192,18 @@ def test_a_held_scope_skips_its_task_and_the_next_one_runs(
 def pipeline_report():
     return ("OUTCOME: done\nGOAL: g\nACTIONS: a\nREASONING: r\n"
             "EVIDENCE: e\nNEEDS HUMAN: none")
+
+
+def test_a_spec_ticket_carries_a_megabyte_pack_and_never_expires(store, body_store):
+    """Checks for the spec driver: packs run to 60k chars, so 1 MB is ample
+    headroom, and a ticket (unlike trigger work) never gets an expiry."""
+    from pu import pipeline, service
+    parent = service.create_map(store, body_store, "spec run", project="spec.demo")["uuid"]
+    pack = ("x" * 1023 + "\n") * 1024
+    uuid = service.create_ticket(store, body_store, parent, "audit L2", "execution",
+                                 body=pack, tags=["spec-auditor"], afk=True,
+                                 project="spec.demo")["uuid"]
+    assert body_store.get(uuid) == pack
+    assert not store.get(uuid).expires
+    assert pack in pipeline.build_prompt(store.get(uuid), body_store.get(uuid),
+                                         pipeline.Path(__file__).resolve().parent.parent)
