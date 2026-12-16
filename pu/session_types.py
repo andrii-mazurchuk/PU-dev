@@ -140,6 +140,12 @@ RUNS_IN_TARGET_REPO = frozenset({"execution"})
 DEFAULT_AGENT_ROLE = "system"
 
 
+def refs_root() -> str:
+    """Where reference clones are mounted (the gateway's job); a type may
+    read only under it."""
+    return os.environ.get("PU_REFS_ROOT", "/refs").rstrip("/") or "/refs"
+
+
 class SessionTypeError(ValueError):
     pass
 
@@ -180,6 +186,45 @@ class SessionType:
         if self.record is not None:
             return self.record.get("model")
         return MODELS.get(self.name)
+
+    # -- the spec-migration knobs (ticket 35ce8ae0); absent means today's
+    # behaviour, and the committed directories never carry them.
+    @property
+    def bridge_tools(self) -> tuple[str, ...] | None:
+        """Named bridge/server tools replacing the wildcards; None = all."""
+        tools = (self.record or {}).get("tools")
+        return None if tools is None else tuple(tools)
+
+    @property
+    def deny(self) -> tuple[str, ...]:
+        return tuple((self.record or {}).get("deny") or ())
+
+    @property
+    def read_dirs(self) -> tuple[str, ...]:
+        return tuple((self.record or {}).get("read_dirs") or ())
+
+    @property
+    def max_budget_usd(self) -> float | None:
+        return (self.record or {}).get("max_budget_usd")
+
+    @property
+    def timeout_seconds(self) -> float | None:
+        return (self.record or {}).get("timeout_seconds")
+
+    @property
+    def on_failure(self) -> str:
+        return (self.record or {}).get("on_failure") or "retry"
+
+    @property
+    def notify(self) -> bool:
+        return (self.record or {}).get("notify", True)
+
+    @property
+    def scope(self) -> str:
+        """Where this type's runs count for scoped limits: the agent role,
+        then its sub-role -- `system.spec`."""
+        sub = (self.record or {}).get("sub_role")
+        return f"{self.agent_role}.{sub}" if sub else self.agent_role
 
     @property
     def runs_in_target_repo(self) -> bool:

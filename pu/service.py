@@ -816,7 +816,13 @@ def dry_run_session_type(
             mcp_bridge_url="<bridge>",
             mcp_servers=record.get("mcp_servers") or (),
             mcp_config_path=("<type dir>/.mcp-session.json"
-                             if record.get("mcp_servers") else None)),
+                             if record.get("mcp_servers") else None),
+            tools=record.get("tools"), deny=record.get("deny") or (),
+            add_dirs=record.get("read_dirs") or (),
+            max_budget_usd=record.get("max_budget_usd")),
+        "timeout_seconds": (record.get("timeout_seconds")
+                            or pipeline.session_timeout()),
+        "on_failure": record.get("on_failure") or "retry",
         "note": "Nothing was written and nothing was launched.",
     }
     task_uuid = payload.get("task")
@@ -1211,7 +1217,7 @@ def _changes_more_than_enabled(
 # trigger every field counts: what it watches and what it creates are both
 # what makes it spend.
 PERMISSION_FIELDS = ("grant", "agent_role", "mcp_servers", "plugins", "claims",
-                     "origin")
+                     "origin", "tools", "deny", "read_dirs")
 
 
 def apply_activation_rules(

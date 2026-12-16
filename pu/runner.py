@@ -31,6 +31,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 from typing import Callable, Sequence
@@ -90,6 +91,7 @@ class SessionResult:
     # cache writes, cache reads, and thinking. Empty when there was none.
     tokens: dict = dataclasses.field(default_factory=dict)
     raw_stream: str = ""
+    timed_out: bool = False
 
     @property
     def ok(self) -> bool:
@@ -101,22 +103,40 @@ class CompletedRun:
     returncode: int
     stdout: str
     stderr: str
+    timed_out: bool = False
 
 
 Runner = Callable[[Sequence[str], "Path | None", str], CompletedRun]
 
 
-def subprocess_runner(argv: Sequence[str], cwd: Path | None, stdin: str) -> CompletedRun:
-    proc = subprocess.run(
+def subprocess_runner(argv: Sequence[str], cwd: Path | None, stdin: str,
+                      timeout: float | None = None) -> CompletedRun:
+    """Run it, and past `timeout` kill it with everything it started.
+
+    Its own process group, because the CLI starts MCP children that would
+    otherwise outlive it. Whatever it printed before the kill is kept: a
+    partial stream still says which tools it reached."""
+    posix = os.name == "posix"
+    proc = subprocess.Popen(
         list(argv),
         cwd=str(cwd) if cwd else None,
-        input=stdin,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace",
+        start_new_session=posix,
+        creationflags=0 if posix else subprocess.CREATE_NEW_PROCESS_GROUP,
     )
-    return CompletedRun(proc.returncode, proc.stdout or "", proc.stderr or "")
+    try:
+        out, err = proc.communicate(stdin, timeout=timeout)
+        return CompletedRun(proc.returncode, out or "", err or "")
+    except subprocess.TimeoutExpired:
+        if posix:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        proc.kill()
+        out, err = proc.communicate()
+        return CompletedRun(-9, out or "", err or "", timed_out=True)
 
 
 def build_argv(
@@ -126,6 +146,10 @@ def build_argv(
     command: Sequence[str] = ("claude",),
     mcp_servers: Sequence[str] = (),
     mcp_config_path: str | None = None,
+    tools: Sequence[str] | None = None,
+    deny: Sequence[str] = (),
+    add_dirs: Sequence[str] = (),
+    max_budget_usd: float | None = None,
 ) -> list[str]:
     """The command, exactly.
 
@@ -151,18 +175,30 @@ def build_argv(
         argv += ["--model", model]
 
     grants = [allowed_tools] if allowed_tools else []
+    wildcards = []
     if mcp_config_path:
         argv += ["--mcp-config", mcp_config_path]
         if mcp_bridge_url:
-            grants.append("mcp__mcp-bridge__*")
-        grants += [f"mcp__{name}__*" for name in mcp_servers]
+            wildcards.append("mcp__mcp-bridge__*")
+        wildcards += [f"mcp__{name}__*" for name in mcp_servers]
     elif mcp_bridge_url:
         argv += ["--mcp-config", json.dumps(
             {"mcpServers": {"mcp-bridge": {"type": "http", "url": mcp_bridge_url}}}
         )]
-        grants.append("mcp__mcp-bridge__*")
+        wildcards.append("mcp__mcp-bridge__*")
+    # A type's `tools` list replaces the wildcards: named tools only, and
+    # an empty list means no bridge tool at all (ticket 35ce8ae0).
+    grants += wildcards if tools is None else list(tools)
+    if add_dirs:
+        grants.append("Read,Grep,Glob")
+        for directory in add_dirs:
+            argv += ["--add-dir", directory]
     if grants:
         argv += ["--allowedTools", ",".join(grants)]
+    if deny:
+        argv += ["--disallowedTools", ",".join(deny)]
+    if max_budget_usd is not None:
+        argv += ["--max-budget-usd", f"{max_budget_usd:g}"]
 
     argv += ["--output-format", "stream-json", "--verbose"]
     return argv
@@ -260,11 +296,19 @@ def run_session(
     command: Sequence[str] | None = None,
     mcp_servers: Sequence[str] = (),
     mcp_config_path: str | None = None,
+    tools: Sequence[str] | None = None,
+    deny: Sequence[str] = (),
+    add_dirs: Sequence[str] = (),
+    max_budget_usd: float | None = None,
+    timeout: float | None = None,
 ) -> SessionResult:
     argv = build_argv(
         allowed_tools, model, mcp_bridge_url, command or claude_command(),
         mcp_servers=mcp_servers, mcp_config_path=mcp_config_path,
+        tools=tools, deny=deny, add_dirs=add_dirs, max_budget_usd=max_budget_usd,
     )
-    completed = runner(argv, cwd, prompt)
+    completed = (runner(argv, cwd, prompt, timeout=timeout) if timeout
+                 else runner(argv, cwd, prompt))
     parsed = parse_stream(completed.stdout)
-    return dataclasses.replace(parsed, exit_code=completed.returncode)
+    return dataclasses.replace(parsed, exit_code=completed.returncode,
+                               timed_out=completed.timed_out)

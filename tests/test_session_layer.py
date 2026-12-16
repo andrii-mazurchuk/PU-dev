@@ -568,7 +568,7 @@ def test_a_research_tick_claims_runs_and_resolves(store, body_store, tmp_path):
     uuid = store.add("what does it cost", tags=["afk"], kind="research")
     seen = {}
 
-    def fake_session(prompt, cwd, allowed_tools, model, mcp_bridge_url):
+    def fake_session(prompt, cwd, allowed_tools, model, mcp_bridge_url, **_):
         seen.update(prompt=prompt, cwd=cwd, allowed_tools=allowed_tools,
                     mcp_bridge_url=mcp_bridge_url)
         # The claim must already be in place before any work happens.
@@ -651,7 +651,7 @@ def test_an_execution_tick_runs_in_the_repo_with_injected_instructions(
     store.add("build it", tags=["afk"], kind="execution", repo=str(repo))
     seen = {}
 
-    def fake_session(prompt, cwd, allowed_tools, model, mcp_bridge_url):
+    def fake_session(prompt, cwd, allowed_tools, model, mcp_bridge_url, **_):
         seen.update(cwd=cwd, prompt=prompt, allowed_tools=allowed_tools,
                     mcp_bridge_url=mcp_bridge_url)
         return runner.SessionResult(0, text="changed one file", is_error=False)

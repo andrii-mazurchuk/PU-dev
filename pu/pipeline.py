@@ -464,13 +464,26 @@ def _failures(store: taskstore.TaskStore, uuid: str) -> int:
 
 def _fail(
     store: taskstore.TaskStore, task: records.Task, why: str,
-    mcp_bridge_url: str | None,
+    mcp_bridge_url: str | None, close: bool = False, tell: bool = True,
 ) -> tuple[str, str]:
-    """Release, count, and either leave it for one retry or hand it over."""
+    """Release, count, and either leave it for one retry or hand it over.
+
+    A type with `on_failure: close` (ticket 35ce8ae0) skips both: the task
+    is closed on its first failure with the reason annotated, and whoever
+    filed it decides what next. `tell` is the type's `notify`."""
     store.release(task.uuid)
     store.annotate(task.uuid, f"{FAILURE_PREFIX} {why}")
     count = _failures(store, task.uuid)
     first_line = why.splitlines()[0]
+    if close:
+        store.complete(task.uuid)
+        if tell:
+            notify.notify_owner(
+                mcp_bridge_url,
+                f"pu's run failed and the task is closed, not retried.\n\n"
+                f"{task.description}\n{first_line}\ntask {task.uuid}",
+                source_unit=UNIT_NAME)
+        return "failed", first_line
     if count >= MAX_FAILURES:
         guards.block(store, task.uuid,
                      f"failed {count} times; a person needs to look at this")
@@ -481,31 +494,34 @@ def _fail(
             f"task {task.uuid}",
             source_unit=UNIT_NAME)
         return "failed_twice", first_line
-    notify.notify_owner(
-        mcp_bridge_url,
-        f"pu's run failed and will be retried once.\n\n{task.description}\n"
-        f"{first_line}\ntask {task.uuid}",
-        source_unit=UNIT_NAME)
+    if tell:
+        notify.notify_owner(
+            mcp_bridge_url,
+            f"pu's run failed and will be retried once.\n\n{task.description}\n"
+            f"{first_line}\ntask {task.uuid}",
+            source_unit=UNIT_NAME)
     return "failed", first_line
 
 
 def _settle(
     store: taskstore.TaskStore, task: records.Task,
     result: runner_mod.SessionResult, mcp_bridge_url: str | None,
+    close: bool = False, tell: bool = True,
 ) -> tuple[str, str]:
     """Decide what a finished run means for its task."""
+    def fail(why):
+        return _fail(store, task, why, mcp_bridge_url, close, tell)
+    if result.timed_out:
+        return fail("infrastructure: timed out, killed")
     if not result.ok:
-        return _fail(store, task, f"infrastructure: exit {result.exit_code}",
-                     mcp_bridge_url)
+        return fail(f"infrastructure: exit {result.exit_code}")
     answer = (result.text or "").strip()
     if not answer:
-        return _fail(store, task, "infrastructure: the session said nothing",
-                     mcp_bridge_url)
+        return fail("infrastructure: the session said nothing")
 
     report = report_mod.parse(answer)
     if report.outcome == "failed":
-        return _fail(store, task, f"the agent reported failure\n\n{report.text}",
-                     mcp_bridge_url)
+        return fail(f"the agent reported failure\n\n{report.text}")
 
     store.annotate(task.uuid, report.text)
     if report.outcome == "partial" or report.needs_human:
@@ -518,7 +534,7 @@ def _settle(
         # handover itself (live, 2026-11-03).
         store.release(task.uuid)
         guards.block(store, task.uuid, f"needs a person: {need}")
-        notify.notify_owner(
+        if tell: notify.notify_owner(
             mcp_bridge_url,
             f"pu ran a task that now needs a person.\n\n{task.description}\n"
             f"{need}\ntask {task.uuid}",
@@ -529,7 +545,7 @@ def _settle(
     if not report.structured:
         # Done as far as anyone can tell, but the report did not follow the
         # contract -- which is worth a look before it becomes a habit.
-        notify.notify_owner(
+        if tell: notify.notify_owner(
             mcp_bridge_url,
             f"pu resolved a task, but the session's report was unstructured."
             f"\n\n{task.description}\ntask {task.uuid}",
@@ -670,6 +686,9 @@ def _write_inflight(state_dir: Path, task: records.Task, stype) -> Path:
             "task_uuid": task.uuid,
             "session_type": stype.name,
             "agent_role": stype.agent_role,
+            "scope": stype.scope,
+            "on_failure": stype.on_failure,
+            "notify": stype.notify,
             "started_at": datetime.now(timezone.utc).isoformat(),
         }), encoding="utf-8")
     except OSError:
@@ -710,7 +729,9 @@ def _recover_lost_runs(store, session_store, state_dir: Path,
         why = (f"infrastructure: run lost -- pu stopped mid-session "
                f"(started {lost.get('started_at')})")
         # A lost run is an infrastructure failure: retried once, counted.
-        outcome, detail = _fail(store, task, why, mcp_bridge_url)
+        outcome, detail = _fail(store, task, why, mcp_bridge_url,
+                                close=lost.get("on_failure") == "close",
+                                tell=lost.get("notify", True))
         _record_run(session_store, peers_path, task,
                     lost.get("session_type") or "unknown", "",
                     runner_mod.SessionResult(exit_code=-1), "lost", detail,
@@ -1018,6 +1039,35 @@ def _tick(
             if waiting else ""))
 
 
+DEFAULT_SESSION_TIMEOUT = 3600
+
+
+def session_timeout(environ=None) -> float:
+    """The node default for a type that sets none: an hour (Andrey,
+    2026-12-16). Before it, a hung session held its slot for good."""
+    env = os.environ if environ is None else environ
+    try:
+        value = float(env.get("PU_SESSION_TIMEOUT_SECONDS", ""))
+    except ValueError:
+        return DEFAULT_SESSION_TIMEOUT
+    return value if value > 0 else DEFAULT_SESSION_TIMEOUT
+
+
+def _limits(stype) -> dict[str, Any]:
+    """The per-type knobs, passed only when set, so a runner that predates
+    them is called exactly as before."""
+    out: dict[str, Any] = {"timeout": stype.timeout_seconds or session_timeout()}
+    if stype.bridge_tools is not None:
+        out["tools"] = stype.bridge_tools
+    if stype.deny:
+        out["deny"] = stype.deny
+    if stype.read_dirs:
+        out["add_dirs"] = stype.read_dirs
+    if stype.max_budget_usd is not None:
+        out["max_budget_usd"] = stype.max_budget_usd
+    return out
+
+
 def _run_claimed(
     store, body_store, session_store, unit_root, peers_path,
     task, stype, cwd, instructions, session_runner, mcp_bridge_url,
@@ -1037,6 +1087,7 @@ def _run_claimed(
         prompt = "\n\n---\n\n".join([instructions, prompt])
 
     bridge = mcp_bridge_url
+    close = stype.on_failure == "close"
     extra: dict[str, Any] = {}
     if stype.mcp_servers:
         try:
@@ -1047,7 +1098,7 @@ def _run_claimed(
             }
         except mcpstore.McpStoreError as exc:
             outcome, detail = _fail(store, task, f"infrastructure: {exc}",
-                                    mcp_bridge_url)
+                                    mcp_bridge_url, close, stype.notify)
             record(runner_mod.SessionResult(exit_code=-1), "launch_failed",
                    str(exc), "infrastructure")
             return TickResult(ran=False, reason="mcp config failed",
@@ -1064,11 +1115,12 @@ def _run_claimed(
             # now); see the ponytail note in session_types.
             mcp_bridge_url=bridge,
             **extra,
+            **_limits(stype),
         )
     except Exception as exc:  # a launch failure must not strand the claim
         outcome, detail = _fail(
             store, task, f"infrastructure: session failed to launch: {exc}",
-            mcp_bridge_url)
+            mcp_bridge_url, close, stype.notify)
         # A launch that never happened is still an attempt: recorded, or
         # the analytics undercount failures in exactly the case that most
         # needs counting.
@@ -1081,9 +1133,10 @@ def _run_claimed(
             detail=str(exc),
         )
 
-    outcome, detail = _settle(store, task, result, mcp_bridge_url)
+    outcome, detail = _settle(store, task, result, mcp_bridge_url,
+                              close, stype.notify)
     failure_class = None
-    if not result.ok or not (result.text or "").strip():
+    if result.timed_out or not result.ok or not (result.text or "").strip():
         failure_class = "infrastructure"
     elif report_mod.parse(result.text).outcome == "failed":
         failure_class = "agent"

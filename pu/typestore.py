@@ -34,6 +34,7 @@ policy.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 from typing import Any, Iterator
@@ -53,7 +54,11 @@ _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 # absence is meaningful.
 REQUIRED = ("name", "purpose", "prompt", "grant", "origin")
 OPTIONAL = ("model", "mcp_servers", "plugins", "trigger", "enabled", "claims",
-            "retired", "agent_role")
+            "retired", "agent_role", "tools", "deny", "read_dirs",
+            "max_budget_usd", "timeout_seconds", "on_failure", "notify",
+            "sub_role")
+
+ON_FAILURE = ("retry", "close")
 
 ORIGINS = ("authored", "declared")
 
@@ -64,7 +69,7 @@ _GENERATED_HEADER = (
 )
 
 
-def contract_preamble(grant_name: str) -> str:
+def contract_preamble(grant_name: str, tools: list | None = None) -> str:
     """What pu owes a session, above whatever its author wrote.
 
     Every hand-written session type in this repo states that the final
@@ -91,8 +96,11 @@ def contract_preamble(grant_name: str) -> str:
 
     # Every queue session reaches holonic MCP, whatever its grant.
     reach = (
-        "You can reach other units' tools through the bridge "
-        "(`mcp__mcp-bridge__*`), plus any MCP server this type attaches. "
+        ("You can reach other units' tools through the bridge "
+         "(`mcp__mcp-bridge__*`), plus any MCP server this type attaches. "
+         if tools is None else
+         f"Of other units' tools you may use only: {', '.join(tools) or 'none'}. ")
+        +
         "**Do not resolve this task yourself even though you can** -- this "
         "unit does it from your final message, and doing both records the "
         "answer twice."
@@ -168,6 +176,8 @@ def _validate(record: dict[str, Any]) -> dict[str, Any]:
         raise TypeStoreError(f"not a usable agent role: {role!r}")
     record = dict(record, agent_role=role)
 
+    _validate_limits(record)
+
     origin = record["origin"]
     if origin not in ORIGINS:
         raise TypeStoreError(f"unknown origin {origin!r} (allowed: {ORIGINS})")
@@ -185,6 +195,52 @@ def _validate(record: dict[str, Any]) -> dict[str, Any]:
             f"person, never by a declaration")
 
     return dict(record)
+
+
+def _strings(record, field) -> list[str]:
+    value = record.get(field)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+        raise TypeStoreError(f"{field} is a list of non-empty strings")
+    return value
+
+
+def _validate_limits(record: dict[str, Any]) -> None:
+    """The spec-migration knobs (ticket 35ce8ae0, Andrey 2026-12-16).
+
+    `tools` may only **narrow** what the bridge and attached servers give: it
+    names their tools and nothing else, so a record can never grant itself a
+    local tool the grant does not carry. `read_dirs` is the one way to read
+    outside the type's directory, and only under the refs root."""
+    servers = _strings(record, "mcp_servers")
+    prefixes = ("mcp__mcp-bridge__", *(f"mcp__{s}__" for s in servers))
+    for tool in _strings(record, "tools"):
+        if not tool.startswith(prefixes) or tool in prefixes:
+            raise TypeStoreError(
+                f"tools may only name bridge or attached-server tools, "
+                f"not {tool!r}; local tools come from the grant")
+    _strings(record, "deny")
+    root = session_types.refs_root()
+    for path in _strings(record, "read_dirs"):
+        clean = posixpath.normpath(path)
+        if (not path.startswith("/") or clean != path.rstrip("/")
+                or not (clean == root or clean.startswith(root + "/"))):
+            raise TypeStoreError(f"read_dirs must sit under {root}: {path!r}")
+    for field in ("max_budget_usd", "timeout_seconds"):
+        value = record.get(field)
+        if value is not None and (isinstance(value, bool)
+                                  or not isinstance(value, (int, float))
+                                  or value <= 0):
+            raise TypeStoreError(f"{field} is a positive number")
+    if record.get("on_failure", "retry") not in ON_FAILURE:
+        raise TypeStoreError(f"on_failure is one of {ON_FAILURE}")
+    if not isinstance(record.get("notify", True), bool):
+        raise TypeStoreError("notify is true or false")
+    sub = record.get("sub_role")
+    if sub is not None and (not isinstance(sub, str) or not _NAME.match(sub)
+                            or ".." in sub):
+        raise TypeStoreError(f"not a usable sub_role: {sub!r}")
 
 
 class TypeStore:
@@ -270,7 +326,7 @@ def render(record: dict[str, Any]) -> str:
     """The generated `CLAUDE.md`, as text. Shared by the write and the dry
     run, so a preview cannot drift from what a session would be given."""
     return (_GENERATED_HEADER
-            + contract_preamble(record["grant"])
+            + contract_preamble(record["grant"], record.get("tools"))
             + record["prompt"].rstrip("\n") + "\n")
 
 
