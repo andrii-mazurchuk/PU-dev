@@ -208,6 +208,9 @@ state/
   taskrc                          rendered from RC_SCHEMA at every start,
                                   with newline="\n" — see DECISIONS.md
   repeat_tracker.json             {"uuid": ..., "count": n} — the breaker
+  scopes.json                     scoped limits: {scope: {max_concurrent,
+                                  daily_budget_usd, five_hour, seven_day}}
+  network.json                    present while the network hold is on
   bodies/
     <uuid>.md                     one long-form blob per task
   sessions/
@@ -227,6 +230,32 @@ entry deliberately does not carry (`pu/sessions.py:1`):
   died mid-run actually wrote;
 - **enough history to compute aggregates**, so `/stats` answers without a
   round-trip that would make this unit's stats depend on a peer being up.
+
+### Per-type limits and scopes (2026-12-16, ticket 35ce8ae0)
+
+A runtime-authored session type may also carry:
+
+| Field | Effect |
+|---|---|
+| `tools` | named bridge/server tools that replace the wildcards; `[]` means none. It can only narrow. |
+| `deny` | `--disallowedTools` |
+| `read_dirs` | `--add-dir` plus Read/Grep/Glob, only under `PU_REFS_ROOT` (default `/refs`) |
+| `max_budget_usd` | `--max-budget-usd` |
+| `timeout_seconds` | kill the run after this long. Node default: `PU_SESSION_TIMEOUT_SECONDS`, 3600. |
+| `on_failure` | `retry` (default) or `close`, which closes the task on its first failure |
+| `notify` | `false` silences the type's failure and handover notices |
+| `sub_role` | the run's scope becomes `<agent_role>.<sub_role>` |
+
+**Scoped limits.** A run counts against its scope and every scope above it
+(`system.spec` → `system`). A scope over its limit holds only its own
+candidates. Set limits with `set_scope_limits` and read them with
+`list_scopes`.
+
+**Network hold.** A run that fails with a network sign (EAI_AGAIN, "Can't
+reach the API server"):
+- isn't counted as an attempt;
+- has its claim released and its expiry lifted;
+- writes `network.json`. Starts wait until `PU_NETWORK_PROBE_URL` answers.
 
 ### Written by the gateway, never by pu
 
