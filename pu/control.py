@@ -171,6 +171,40 @@ def set_scope_limits(state_dir: Path, scope: str,
     return every
 
 
+# -- the network hold (ticket dc392e86) ---------------------------------------
+#
+# Set when a run fails because the API was unreachable; while it is set no
+# session starts, and each tick probes until the network answers again.
+
+NETWORK_FILE = "network.json"
+
+
+def network_down(state_dir: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads((Path(state_dir) / NETWORK_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def set_network_down(state_dir: Path, why: str) -> dict[str, Any]:
+    """Keeps the first `since`, so a second failure does not hide how long
+    the outage has lasted."""
+    record = {"since": (network_down(state_dir) or {}).get("since") or _now(),
+              "why": why}
+    path = Path(state_dir) / NETWORK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+def clear_network_down(state_dir: Path) -> None:
+    try:
+        (Path(state_dir) / NETWORK_FILE).unlink()
+    except OSError:
+        pass
+
+
 # -- the why-not log ------------------------------------------------------
 
 

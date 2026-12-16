@@ -43,6 +43,9 @@ import functools
 import json
 import os
 import threading
+import urllib.request
+import urllib.error
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -912,6 +915,20 @@ def _tick(
     if usage_blocked:
         return TickResult(ran=False, reason=usage_blocked)
 
+    # The network hold: before the expiry sweep, so nothing expires because
+    # the network was down, and before any start.
+    down = control.network_down(tracker_path.parent)
+    if down:
+        if not network_ok():
+            return TickResult(
+                ran=False, reason=f"network down since {down.get('since')}: "
+                                  f"{down.get('why')}; holding starts")
+        control.clear_network_down(tracker_path.parent)
+        logs_client.record_event(
+            "gate_cleared", "unit", "pu", "the network answers again",
+            detail={"gate": "network", "since": down.get("since")},
+            peers_path=peers_path)
+
     # Trigger work that waited past its stale_after is not worth starting.
     # Swept here, whether or not sessions are switched on: it goes stale
     # either way -- but only told about when it was meant to run.
@@ -1088,7 +1105,8 @@ def _tick(
                 peers_path, candidate, stype, cwd, instructions,
                 session_runner, mcp_bridge_url, role_description,
                 mcpstore.McpStore(type_store.root)
-                if type_store is not None else None),
+                if type_store is not None else None,
+                state_dir=tracker_path.parent),
             task_uuid=candidate.uuid, marker=marker, emitted=emitted)
 
     return TickResult(
@@ -1098,6 +1116,39 @@ def _tick(
             if waiting else "") + (
             f"; held by scoped limits: {'; '.join(sorted(held))}"
             if held else ""))
+
+
+# -- the network hold (ticket dc392e86) ---------------------------------------
+#
+# On fokacco's DNS outages every run spent ~3 min in the CLI's own retries,
+# failed, was retried and failed again, and the routine's day was lost. A run
+# that fails with one of these signs is held instead: not counted, its claim
+# released, its expiry lifted, and starts stop until a cheap probe answers.
+
+_OFFLINE = re.compile(
+    r"EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|getaddrinfo"
+    r"|Can.t reach the API server", re.IGNORECASE)
+
+
+def _offline(result: runner_mod.SessionResult) -> str | None:
+    if result.ok and (result.text or "").strip():
+        return None
+    match = _OFFLINE.search(result.text or "")
+    return match.group(0) if match else None
+
+
+def network_ok(timeout: float = 5.0) -> bool:
+    """Any HTTP answer means the network is back; only a failure to connect
+    means it is not."""
+    url = os.environ.get("PU_NETWORK_PROBE_URL", "https://api.anthropic.com/")
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, method="HEAD"),
+                               timeout=timeout).close()
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+    return True
 
 
 DEFAULT_SESSION_TIMEOUT = 3600
@@ -1132,7 +1183,7 @@ def _limits(stype) -> dict[str, Any]:
 def _run_claimed(
     store, body_store, session_store, unit_root, peers_path,
     task, stype, cwd, instructions, session_runner, mcp_bridge_url,
-    role_description="", mcp_store=None,
+    role_description="", mcp_store=None, state_dir=None,
 ) -> TickResult:
     started = datetime.now(timezone.utc)
     queued = _queued_seconds(task, started)
@@ -1193,6 +1244,18 @@ def _run_claimed(
             outcome="launch_failed" if outcome == "failed" else outcome,
             detail=str(exc),
         )
+
+    offline = _offline(result)
+    if offline and state_dir is not None:
+        store.release(task.uuid)
+        store.annotate(task.uuid, f"run held, not counted: the API was "
+                                  f"unreachable ({offline})")
+        if task.expires:
+            store.modify(task.uuid, expires=None)
+        control.set_network_down(state_dir, offline)
+        record(result, "network_hold", offline, "network")
+        return TickResult(ran=True, task_uuid=task.uuid, session_type=stype.name,
+                          outcome="network_hold", detail=offline)
 
     outcome, detail = _settle(store, task, result, mcp_bridge_url,
                               close, stype.notify)
