@@ -916,6 +916,16 @@ def make_handler(
                     found = session_store.run(parts[1], parts[2])
                     return self._json(200, found) if found else self._not_found()
 
+                # The raw stream, for analysis tooling only: HTTP and never a
+                # tool, since it is the largest thing pu keeps and would land
+                # whole in an agent's context (ticket 35ce8ae0).
+                if (len(parts) == 4 and parts[0] == "sessions"
+                        and parts[3] == "stream"):
+                    raw = (session_store.stream(parts[1], parts[2])
+                           if session_store is not None else None)
+                    return (self._text(200, raw, "application/x-ndjson")
+                            if raw is not None else self._not_found())
+
                 if parts == ["tools"]:
                     return self._json(200, {"unit": UNIT_NAME, "tools": TOOLS})
 

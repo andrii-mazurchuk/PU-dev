@@ -1103,3 +1103,25 @@ def test_scope_limits_are_read_and_set_over_http(stateful_url):
     with pytest.raises(HTTPError) as excinfo:
         post(f"{base_url}/scopes/system.spec", {"five_hour": 2})
     assert excinfo.value.code == 400
+
+
+def test_a_run_stream_is_served_raw_over_http_and_is_no_tool(store, body_store, tmp_path):
+    from pu import runner, sessions
+    session_store = sessions.SessionStore(tmp_path / "s")
+    run_dir = session_store.record("t1", "research", "p",
+                                   runner.SessionResult(0, raw_stream='{"a":1}\n'), "resolved")
+    httpd = server.build_server(
+        "127.0.0.1", 0, store, body_store, PROMPTS_DIR,
+        type_store=typestore.TypeStore(tmp_path), session_store=session_store)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        with urlopen(f"{base}/sessions/t1/{run_dir.name}/stream") as r:
+            assert r.read().decode() == '{"a":1}\n'
+        with pytest.raises(HTTPError) as excinfo:
+            urlopen(f"{base}/sessions/t1/..%2F..%2Fx/stream")
+        assert excinfo.value.code == 404
+        assert not any("stream" in t["path"] for t in server.TOOLS)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

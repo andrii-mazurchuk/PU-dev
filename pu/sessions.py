@@ -222,6 +222,16 @@ class SessionStore:
             parsed["prompt"] = ""
         return parsed
 
+    def stream(self, task_uuid: str, run_id: str) -> str | None:
+        """One run's raw stream.jsonl, or None. Same path guard as `run`."""
+        if not (_SAFE_SEGMENT.match(task_uuid) and _SAFE_SEGMENT.match(run_id)):
+            return None
+        try:
+            return (self.root / task_uuid / run_id / "stream.jsonl").read_text(
+                encoding="utf-8")
+        except OSError:
+            return None
+
     def cost_by_day(self, days: int = 14) -> list[dict[str, Any]]:
         """Daily spend, oldest first, with quiet days present as zero.
 
