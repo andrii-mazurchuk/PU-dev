@@ -677,6 +677,48 @@ def _daily_audit(store, state_path: Path, moment: datetime,
 # present then belongs to a process that is gone. (pu vision, 2026-10-24.)
 
 
+def _within(scope: str, parent: str) -> bool:
+    return scope == parent or scope.startswith(parent + ".")
+
+
+def scope_hold(scope: str, running: list[str], spend: dict[str, float],
+               limits: dict[str, dict], usage: dict) -> str | None:
+    """Why a run in `scope` may not start now, or None. It counts against
+    its own scope and every one above it (`system.spec` -> `system`), and
+    nothing outside them: a full `system.spec` never holds `manager`.
+    `running` is the scope of each run in flight; `spend` is today's cost
+    by scope."""
+    parts = scope.split(".")
+    for parent in (".".join(parts[:i]) for i in range(1, len(parts) + 1)):
+        limit = limits.get(parent) or {}
+        cap = limit.get("max_concurrent")
+        if cap is not None:
+            count = sum(_within(r, parent) for r in running)
+            if count >= cap:
+                return f"scope {parent}: {count} running, at most {cap}"
+        budget = limit.get("daily_budget_usd")
+        if budget is not None:
+            spent = sum(v for k, v in spend.items() if _within(k, parent))
+            if spent >= budget:
+                return f"scope {parent}: spent {spent:.2f} USD today, budget {budget:g}"
+        ceilings = {w: limit[w] for w in usage_gate.WINDOWS if w in limit}
+        over = usage_gate.check_usage_gate(usage, ceilings) if ceilings else None
+        if over:
+            return f"scope {parent}: {over}"
+    return None
+
+
+def spend_by_scope(session_store, day: str) -> dict[str, float]:
+    """Today's cost by the scope each run counted against. A run recorded
+    before scopes existed counts under its agent role."""
+    out: dict[str, float] = {}
+    for r in session_store._results():
+        if str(r.get("recorded_at", "")).startswith(day):
+            key = r.get("scope") or r.get("agent_role") or "system"
+            out[key] = out.get(key, 0.0) + float(r.get("cost_usd") or 0.0)
+    return out
+
+
 def _write_inflight(state_dir: Path, task: records.Task, stype) -> Path:
     """One marker per run, so several runs can be in flight at once."""
     path = Path(state_dir) / "inflight" / f"{task.uuid}.json"
@@ -911,6 +953,11 @@ def _tick(
         return TickResult(ran=False, reason=str(exc), emitted=emitted)
     off = session_types_mod.switched_off(type_store)
     waiting: set[str] = set()
+    limits = control.scope_limits(tracker_path.parent)
+    running_scopes = [r.get("scope") or r.get("agent_role") or "system"
+                      for r in running.values()]
+    spend: dict[str, float] | None = None
+    held: set[str] = set()
 
     for candidate in store.runnable():
         # A runtime-authored type claiming this task's kind and tags wins
@@ -949,6 +996,17 @@ def _tick(
                 f"\n\nNothing ran. Give it an existing role and activate it "
                 f"again.", source_unit=UNIT_NAME)
             continue
+
+        # Scoped limits: a scope over its own concurrency, budget or usage
+        # ceilings skips this candidate and lets the next one try.
+        if limits:
+            if spend is None and any("daily_budget_usd" in v for v in limits.values()):
+                spend = spend_by_scope(session_store, moment.strftime("%Y-%m-%d"))
+            why = scope_hold(stype.scope, running_scopes, spend or {}, limits,
+                             usage_gate.read_usage(unit_root / usage_gate.USAGE_FILENAME))
+            if why:
+                held.add(why)
+                continue
 
         # One session per target repository, whatever the ceiling: a session
         # is handed the repo itself as cwd, so two would share a tree, an
@@ -1022,6 +1080,7 @@ def _tick(
                          if stype.runs_in_target_repo else None),
                 "session_type": stype.name,
                 "agent_role": stype.agent_role,
+                "scope": stype.scope,
                 "started_at": datetime.now(timezone.utc).isoformat()}
         return _Launch(
             run=functools.partial(
@@ -1036,7 +1095,9 @@ def _tick(
         ran=False, emitted=emitted,
         reason="nothing runnable" + (
             f"; waiting on switched-off types: {', '.join(sorted(waiting))}"
-            if waiting else ""))
+            if waiting else "") + (
+            f"; held by scoped limits: {'; '.join(sorted(held))}"
+            if held else ""))
 
 
 DEFAULT_SESSION_TIMEOUT = 3600
@@ -1180,7 +1241,9 @@ def _record_run(session_store, peers_path, task, stype, prompt, result,
     version = None if isinstance(stype, str) else stype.version
     report = report_mod.parse(result.text)
     started_by = f"trigger:{task.trigger}" if task.trigger else "task"
+    scope = "system" if isinstance(stype, str) else stype.scope
     header = {
+        "scope": scope,
         "session_type_version": version,
         "started_by": started_by,
         "failure_class": failure_class,

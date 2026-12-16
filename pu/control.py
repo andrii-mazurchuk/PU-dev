@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -108,6 +109,66 @@ def set_max_concurrent(state_dir: Path, value: int) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record), encoding="utf-8")
     return record
+
+
+# -- scoped limits (ticket 29efb26b, Andrey 2026-12-16) ---------------------
+#
+# A scope is an agent role, optionally followed by sub-roles: `system`,
+# `system.spec`. A session type names its scope (agent_role + sub_role) and
+# a run counts against it and every scope above it. Each scope may carry its
+# own concurrency, daily budget and account-usage ceilings, set at runtime,
+# so a big batch under `system.spec` is capped without touching `manager`.
+
+SCOPES_FILE = "scopes.json"
+SCOPE_FIELDS = ("max_concurrent", "daily_budget_usd", "five_hour", "seven_day")
+_SCOPE = re.compile(r"^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$")
+
+
+def scope_limits(state_dir: Path) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads((Path(state_dir) / SCOPES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def set_scope_limits(state_dir: Path, scope: str,
+                     limits: dict[str, Any]) -> dict[str, Any]:
+    """Change the fields sent; a field sent as null is removed, and a scope
+    left with no limit is dropped. Returns every scope's limits."""
+    if not isinstance(scope, str) or not _SCOPE.match(scope) or len(scope) > 128:
+        raise ValueError(f"not a usable scope: {scope!r} (e.g. system.spec)")
+    if not isinstance(limits, dict):
+        raise ValueError("limits are a JSON object")
+    unknown = set(limits) - set(SCOPE_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown limit(s) {sorted(unknown)} (allowed: {SCOPE_FIELDS})")
+    for field, value in limits.items():
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{field} is a number or null")
+        if field == "max_concurrent" and (value < 0 or value != int(value)):
+            raise ValueError("max_concurrent is a whole number, 0 or more")
+        if field == "daily_budget_usd" and value <= 0:
+            raise ValueError("daily_budget_usd is above 0")
+        if field in ("five_hour", "seven_day") and not 0 < value <= 1:
+            raise ValueError(f"{field} is a share of the window, above 0 and at most 1")
+    every = scope_limits(state_dir)
+    current = {k: v for k, v in (every.get(scope) or {}).items() if k in SCOPE_FIELDS}
+    for field, value in limits.items():
+        if value is None:
+            current.pop(field, None)
+        else:
+            current[field] = int(value) if field == "max_concurrent" else value
+    if current:
+        every[scope] = dict(current, since=_now())
+    else:
+        every.pop(scope, None)
+    path = Path(state_dir) / SCOPES_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(every, indent=1), encoding="utf-8")
+    return every
 
 
 # -- the why-not log ------------------------------------------------------

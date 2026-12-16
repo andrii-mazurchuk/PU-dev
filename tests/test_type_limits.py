@@ -127,3 +127,68 @@ def test_a_timed_out_run_is_an_infrastructure_failure(
     assert task.status == "pending"  # default policy: retried once
     assert any("timed out" in a for a in task.annotations)
     assert seen["timeout"] == 3600
+
+
+# -- scoped limits (ticket 29efb26b) ----------------------------------------
+
+
+def test_scope_limits_are_set_cleared_and_validated(tmp_path):
+    from pu import control
+    control.set_scope_limits(tmp_path, "system.spec",
+                             {"max_concurrent": 3, "five_hour": 0.5})
+    assert control.scope_limits(tmp_path)["system.spec"]["max_concurrent"] == 3
+    control.set_scope_limits(tmp_path, "system.spec", {"max_concurrent": None})
+    assert "max_concurrent" not in control.scope_limits(tmp_path)["system.spec"]
+    control.set_scope_limits(tmp_path, "system.spec", {"five_hour": None})
+    assert "system.spec" not in control.scope_limits(tmp_path)
+    for bad in ({"max_concurrent": -1}, {"five_hour": 1.5},
+                {"daily_budget_usd": 0}, {"colour": 1}):
+        with pytest.raises(ValueError):
+            control.set_scope_limits(tmp_path, "system.spec", bad)
+    with pytest.raises(ValueError):
+        control.set_scope_limits(tmp_path, "Bad Scope", {"max_concurrent": 1})
+
+
+def test_a_scope_over_its_limits_is_held_and_others_are_not():
+    from pu import pipeline
+    limits = {"system.spec": {"max_concurrent": 1, "daily_budget_usd": 5,
+                              "five_hour": 0.5},
+              "system": {"max_concurrent": 3}}
+    usage = {"five_hour": {"utilization": 0.4}}
+    hold = lambda scope, running, spend, u=usage: pipeline.scope_hold(
+        scope, running, spend, limits, u)
+    assert hold("system.spec", [], {}) is None
+    assert "system.spec" in hold("system.spec", ["system.spec"], {})
+    assert hold("system", ["system.spec"], {}) is None
+    assert "system" in hold("system.review", ["system.spec", "system", "system"], {})
+    assert "budget" in hold("system.spec", [], {"system.spec": 5.2})
+    assert "five_hour" in hold("system.spec", [], {},
+                               {"five_hour": {"utilization": 0.55}})
+    assert hold("manager", ["system.spec"] * 5, {"system.spec": 99}) is None
+
+
+def test_a_held_scope_skips_its_task_and_the_next_one_runs(
+        tmp_path, store, body_store, monkeypatch):
+    from pu import control, pipeline, sessions
+    monkeypatch.setattr(pipeline.notify, "notify_owner", lambda *a, **k: None)
+    types = typestore.TypeStore(tmp_path / "types")
+    types.append(dict(BASE, enabled=True, sub_role="spec",
+                      claims={"kind": "research", "tags": ["spec"]}))
+    held = store.add("audit", tags=["afk", "spec"], kind="research", priority="H")
+    free = store.add("look something up", tags=["afk"], kind="research")
+    control.set_scope_limits(tmp_path, "system.spec", {"max_concurrent": 0})
+    ran = []
+    result = pipeline.tick(
+        store, body_store, sessions.SessionStore(tmp_path / "s"),
+        pipeline.Path(__file__).resolve().parent.parent,
+        tmp_path / "peers.json", tmp_path / "cost.json",
+        session_runner=lambda **k: ran.append(k["prompt"]) or runner.SessionResult(
+            0, text=pipeline_report()),
+        type_store=types, tracker_path=tmp_path / "tracker.json")
+    assert result.task_uuid == free
+    assert store.get(held).status == "pending" and len(ran) == 1
+
+
+def pipeline_report():
+    return ("OUTCOME: done\nGOAL: g\nACTIONS: a\nREASONING: r\n"
+            "EVIDENCE: e\nNEEDS HUMAN: none")

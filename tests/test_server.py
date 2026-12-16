@@ -759,7 +759,7 @@ def test_the_actions_manifest_declares_only_the_switches_and_none_are_tools(base
     _, doc = get(f"{base_url}/actions")
     assert doc["unit"] == "pu"
     assert sorted(a["path"] for a in doc["actions"]) == [
-        "/pause", "/session-types/dry-run", "/session-types/{name}/delete",
+        "/pause", "/scopes/{scope}", "/session-types/dry-run", "/session-types/{name}/delete",
         "/session-types/{name}/edit", "/session-types/{name}/enabled",
         "/triggers/dry-run", "/triggers/{name}/delete",
         "/triggers/{name}/edit", "/triggers/{name}/enabled"]
@@ -1076,3 +1076,30 @@ def test_a_burst_of_flips_is_one_message_after_the_quiet_window(tmp_path):
     assert sent == ["pu: 2 changes\n- session type a switched on (grant none)\n- trigger b switched on (schedule)"]
     assert not notify.flush_owner(tmp_path, "u", "pu", now=200.0,
                                   send=lambda u, t, s: sent.append(t) or True)
+
+
+@pytest.fixture
+def stateful_url(store, body_store, tmp_path):
+    httpd = server.build_server(
+        "127.0.0.1", 0, store, body_store, PROMPTS_DIR,
+        type_store=typestore.TypeStore(tmp_path),
+        trigger_store=triggers.TriggerStore(tmp_path), state_dir=tmp_path)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_scope_limits_are_read_and_set_over_http(stateful_url):
+    base_url = stateful_url
+    status, body = post(f"{base_url}/scopes/system.spec",
+                        {"max_concurrent": 2, "five_hour": 0.5})
+    assert status == 200 and body["scopes"]["system.spec"]["max_concurrent"] == 2
+    _, doc = get(f"{base_url}/scopes")
+    assert doc["scopes"]["system.spec"]["five_hour"] == 0.5
+    assert "running" in doc and "spent_today_usd" in doc
+    with pytest.raises(HTTPError) as excinfo:
+        post(f"{base_url}/scopes/system.spec", {"five_hour": 2})
+    assert excinfo.value.code == 400

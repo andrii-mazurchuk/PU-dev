@@ -471,6 +471,30 @@ TOOLS = [
         },
     },
     {
+        "name": "list_scopes",
+        "description": "Scoped limits: each scope (an agent role, then sub-roles, e.g. system.spec) with its limits, how many of its runs are in flight, and what it spent today. A session type's runs count against its scope (agent_role + sub_role) and every scope above it.",
+        "method": "GET",
+        "path": "/scopes",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "set_scope_limits",
+        "description": "Set a scope's limits at runtime: max_concurrent runs at once, daily_budget_usd spent today, and five_hour / seven_day account-usage ceilings (a share, 0-1, below the node's own). Send only the fields to change; null removes one. A run in a scope over a limit waits and other scopes are untouched.",
+        "method": "POST",
+        "path": "/scopes/{scope}",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "description": "e.g. system.spec"},
+                "max_concurrent": {"type": ["integer", "null"], "minimum": 0},
+                "daily_budget_usd": {"type": ["number", "null"]},
+                "five_hour": {"type": ["number", "null"]},
+                "seven_day": {"type": ["number", "null"]},
+            },
+            "required": ["scope"],
+        },
+    },
+    {
         "name": "set_max_concurrent",
         "description": "How many sessions may run at once, as a live setting kept across restarts (default from PU_MAX_CONCURRENT, else 1). Still only one session starts per tick, and never two in one repository. Within the runway of the daily cap or a usage ceiling the effective ceiling drops to one on its own. Set a daily cost cap before raising this.",
         "method": "POST",
@@ -628,6 +652,13 @@ ACTIONS = [
         "description": "Delete one trigger. It is never evaluated again and leaves every listing; the tasks it already created stay.",
         "method": "POST",
         "path": "/triggers/{name}/delete",
+        "input_schema": {"type": "object"},
+    },
+    {
+        "name": "set_scope_limits",
+        "description": "Set one scope's limits: max_concurrent, daily_budget_usd, five_hour, seven_day; null removes one.",
+        "method": "POST",
+        "path": "/scopes/{scope}",
         "input_schema": {"type": "object"},
     },
     {
@@ -843,6 +874,20 @@ def make_handler(
                         "days": session_store.cost_by_day(min(max(days, 1), 90))
                     })
 
+                if parts == ["scopes"]:
+                    running: dict[str, int] = {}
+                    for r in pipeline.running():
+                        key = r.get("scope") or r.get("agent_role") or "system"
+                        running[key] = running.get(key, 0) + 1
+                    spent = (pipeline.spend_by_scope(
+                        session_store, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+                        if session_store is not None else {})
+                    return self._json(200, {
+                        "scopes": (control.scope_limits(state_dir)
+                                   if state_dir is not None else {}),
+                        "running": running,
+                        "spent_today_usd": {k: round(v, 4) for k, v in spent.items()}})
+
                 if parts == ["running"]:
                     return self._json(200, {"running": pipeline.running()})
 
@@ -994,6 +1039,16 @@ def make_handler(
                         project=payload.get("project"),
                         priority=payload.get("priority"),
                     ))
+
+                if len(parts) == 2 and parts[0] == "scopes":
+                    if state_dir is None:
+                        return self._json(503, {"error": "no state dir wired"})
+                    try:
+                        return self._json(200, {"scopes": control.set_scope_limits(
+                            state_dir, parts[1],
+                            {k: v for k, v in payload.items() if k != "scope"})})
+                    except ValueError as exc:
+                        raise service.ServiceError(str(exc)) from None
 
                 if parts == ["concurrency"]:
                     if state_dir is None:
