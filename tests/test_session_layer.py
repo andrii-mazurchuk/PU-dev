@@ -711,3 +711,49 @@ def test_tokens_are_read_from_the_result_line():
         "input_tokens": 4, "output_tokens": 672,
         "cache_creation_input_tokens": 26091, "cache_read_input_tokens": 56596,
         "thinking_tokens": 183}
+
+
+# -- pushes say who they are from, verbatim (ticket c47a8ac9) --------------
+
+
+def test_a_push_through_cu_is_verbatim_and_names_its_role(monkeypatch):
+    """cu's push_notification composes through an agent turn unless told
+    verbatim, which paraphrased pu's notices (and could drop a task uuid).
+    A notice about a session type's run goes through that role's bot."""
+    monkeypatch.setenv("PU_NOTIFY_TOOL", "push_notification")
+    monkeypatch.setenv("PU_NOTIFY_ARG", "content")
+    captured = {}
+    assert notify.notify_owner(
+        "http://bridge", "task abc needs you", source_unit="pu",
+        agent_role="manager",
+        opener=_route_opener({"delivered": True}, captured)) is True
+    args = captured["body"]["args"]
+    assert args == {"content": "task abc needs you", "verbatim": True,
+                    "source": "pu", "agent_role": "manager"}
+    assert "thread_id" not in args
+    notify.notify_owner("http://bridge", "x", source_unit="pu",
+                        opener=_route_opener({"delivered": True}, captured))
+    assert "agent_role" not in captured["body"]["args"]
+
+
+def test_an_unknown_agent_role_falls_back_to_system(monkeypatch):
+    monkeypatch.setenv("PU_NOTIFY_TOOL", "push_notification")
+    monkeypatch.setenv("PU_NOTIFY_ARG", "content")
+    sent = []
+
+    class Resp:
+        def __init__(self, payload): self.payload = payload
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps(self.payload).encode("utf-8")
+
+    def opener(request, timeout=None):
+        body = json.loads(request.data.decode("utf-8"))
+        sent.append(body["args"])
+        if "agent_role" in body["args"]:
+            return Resp({"delivered": False, "error": "400", "code": "unknown_agent_role"})
+        return Resp({"delivered": True})
+
+    assert notify.notify_owner("http://bridge", "x", source_unit="pu",
+                               agent_role="ghost", opener=opener) is True
+    assert [("agent_role" in a) for a in sent] == [True, False]

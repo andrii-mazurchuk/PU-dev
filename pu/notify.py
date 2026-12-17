@@ -83,6 +83,7 @@ def notify_owner(
     tool: str | None = None,
     arg: str | None = None,
     opener=urllib.request.urlopen,
+    agent_role: str | None = None,
 ) -> bool:
     """One message to whoever holds the `owner` role. True if the bridge
     said it was delivered; False for every other outcome, including the
@@ -94,25 +95,46 @@ def notify_owner(
     if not url or not text.strip():
         return False
 
-    body = json.dumps({
-        "from": source_unit,
-        "to": OWNER_ROLE,
-        "tool": tool or notify_tool(),
-        "args": {arg or notify_arg(): text},
-    }).encode("utf-8")
+    tool = tool or notify_tool()
+    args: dict[str, Any] = {arg or notify_arg(): text}
+    # cu's push_notification (ticket c47a8ac9): pu's notices are finished
+    # status lines, so they go verbatim -- no agent turn rewording them, and
+    # a task uuid or a question arrives exactly. A notice about a session
+    # type's run goes through that role's bot; no thread_id, so cu sends to
+    # the owner's chat from the gateway's delivery policy.
+    if tool == "push_notification":
+        args.update(verbatim=True, source=source_unit)
+        if agent_role and agent_role != "system":
+            args["agent_role"] = agent_role
 
+    parsed = _route(url, source_unit, tool, args, opener)
+    if (agent_role and "agent_role" in args
+            and "unknown_agent_role" in json.dumps(parsed)):
+        # A role with no running bot: say it through Lain instead.
+        args.pop("agent_role")
+        parsed = _route(url, source_unit, tool, args, opener)
+    return bool(isinstance(parsed, dict) and parsed.get("delivered"))
+
+
+def _route(url, source_unit, tool, args, opener) -> Any:
     request = urllib.request.Request(
         str(url).rstrip("/") + ROUTE_PATH,
-        data=body,
+        data=json.dumps({"from": source_unit, "to": OWNER_ROLE,
+                         "tool": tool, "args": args}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
     try:
         with opener(request, timeout=TIMEOUT_SECONDS) as response:
-            parsed: Any = json.loads(response.read().decode("utf-8"))
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        # The bridge may pass a 400 through; its body still names the code.
+        try:
+            return json.loads(exc.read().decode("utf-8"))
+        except (OSError, ValueError):
+            return None
     except (urllib.error.URLError, OSError, ValueError):
-        return False
-    return bool(isinstance(parsed, dict) and parsed.get("delivered"))
+        return None
 
 
 # -- batched notices --------------------------------------------------------

@@ -468,6 +468,7 @@ def _failures(store: taskstore.TaskStore, uuid: str) -> int:
 def _fail(
     store: taskstore.TaskStore, task: records.Task, why: str,
     mcp_bridge_url: str | None, close: bool = False, tell: bool = True,
+    role: str | None = None,
 ) -> tuple[str, str]:
     """Release, count, and either leave it for one retry or hand it over.
 
@@ -485,7 +486,7 @@ def _fail(
                 mcp_bridge_url,
                 f"pu's run failed and the task is closed, not retried.\n\n"
                 f"{task.description}\n{first_line}\ntask {task.uuid}",
-                source_unit=UNIT_NAME)
+                source_unit=UNIT_NAME, agent_role=role)
         return "failed", first_line
     if count >= MAX_FAILURES:
         guards.block(store, task.uuid,
@@ -495,25 +496,25 @@ def _fail(
             f"pu gave up on a task after {count} failed runs and needs a "
             f"person.\n\n{task.description}\nlast: {first_line}\n"
             f"task {task.uuid}",
-            source_unit=UNIT_NAME)
+            source_unit=UNIT_NAME, agent_role=role)
         return "failed_twice", first_line
     if tell:
         notify.notify_owner(
             mcp_bridge_url,
             f"pu's run failed and will be retried once.\n\n{task.description}\n"
             f"{first_line}\ntask {task.uuid}",
-            source_unit=UNIT_NAME)
+            source_unit=UNIT_NAME, agent_role=role)
     return "failed", first_line
 
 
 def _settle(
     store: taskstore.TaskStore, task: records.Task,
     result: runner_mod.SessionResult, mcp_bridge_url: str | None,
-    close: bool = False, tell: bool = True,
+    close: bool = False, tell: bool = True, role: str | None = None,
 ) -> tuple[str, str]:
     """Decide what a finished run means for its task."""
     def fail(why):
-        return _fail(store, task, why, mcp_bridge_url, close, tell)
+        return _fail(store, task, why, mcp_bridge_url, close, tell, role)
     if result.timed_out:
         return fail("infrastructure: timed out, killed")
     if result.over_budget:
@@ -543,7 +544,7 @@ def _settle(
             mcp_bridge_url,
             f"pu ran a task that now needs a person.\n\n{task.description}\n"
             f"{need}\ntask {task.uuid}",
-            source_unit=UNIT_NAME)
+            source_unit=UNIT_NAME, agent_role=role)
         return "needs_human", need
 
     store.complete(task.uuid)
@@ -554,7 +555,7 @@ def _settle(
             mcp_bridge_url,
             f"pu resolved a task, but the session's report was unstructured."
             f"\n\n{task.description}\ntask {task.uuid}",
-            source_unit=UNIT_NAME)
+            source_unit=UNIT_NAME, agent_role=role)
         return "resolved_unstructured", answer[:200]
     return "resolved", answer[:200]
 
@@ -778,7 +779,8 @@ def _recover_lost_runs(store, session_store, state_dir: Path,
         # A lost run is an infrastructure failure: retried once, counted.
         outcome, detail = _fail(store, task, why, mcp_bridge_url,
                                 close=lost.get("on_failure") == "close",
-                                tell=lost.get("notify", True))
+                                tell=lost.get("notify", True),
+                                role=lost.get("agent_role"))
         _record_run(session_store, peers_path, task,
                     lost.get("session_type") or "unknown", "",
                     runner_mod.SessionResult(exit_code=-1), "lost", detail,
@@ -1212,7 +1214,8 @@ def _run_claimed(
             }
         except mcpstore.McpStoreError as exc:
             outcome, detail = _fail(store, task, f"infrastructure: {exc}",
-                                    mcp_bridge_url, close, stype.notify)
+                                    mcp_bridge_url, close, stype.notify,
+                                    stype.agent_role)
             record(runner_mod.SessionResult(exit_code=-1), "launch_failed",
                    str(exc), "infrastructure")
             return TickResult(ran=False, reason="mcp config failed",
@@ -1234,7 +1237,8 @@ def _run_claimed(
     except Exception as exc:  # a launch failure must not strand the claim
         outcome, detail = _fail(
             store, task, f"infrastructure: session failed to launch: {exc}",
-            mcp_bridge_url, close, stype.notify)
+            mcp_bridge_url, close, stype.notify,
+                                    stype.agent_role)
         # A launch that never happened is still an attempt: recorded, or
         # the analytics undercount failures in exactly the case that most
         # needs counting.
@@ -1260,7 +1264,7 @@ def _run_claimed(
                           outcome="network_hold", detail=offline)
 
     outcome, detail = _settle(store, task, result, mcp_bridge_url,
-                              close, stype.notify)
+                              close, stype.notify, stype.agent_role)
     failure_class = None
     if result.over_budget:
         # Not infrastructure: a refile would hit the same cap. Its own class
