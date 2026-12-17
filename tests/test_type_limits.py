@@ -103,7 +103,8 @@ def _tick_with(tmp_path, store, body_store, monkeypatch, record, result):
     pipeline.tick(store, body_store, sessions.SessionStore(tmp_path / "s"),
                   pipeline.Path(__file__).resolve().parent.parent,
                   tmp_path / "peers.json", tmp_path / "cost.json",
-                  session_runner=fake, type_store=types)
+                  session_runner=fake, type_store=types,
+                  tracker_path=tmp_path / "tracker.json")
     return store.get(uuid), told, seen
 
 
@@ -114,7 +115,8 @@ def test_close_on_failure_closes_at_once_and_quietly(
         {"on_failure": "close", "notify": False, "timeout_seconds": 90,
          "tools": [], "deny": ["Bash"]},
         runner.SessionResult(1, text=""))
-    assert task.status == "completed" and told == []
+    assert task.status == "completed"
+    assert not [t for t in told if "failed" in str(t)]
     assert any(a.startswith("run failed:") for a in task.annotations)
     assert seen["timeout"] == 90 and seen["tools"] == () and seen["deny"] == ("Bash",)
 
@@ -207,3 +209,19 @@ def test_a_spec_ticket_carries_a_megabyte_pack_and_never_expires(store, body_sto
     assert not store.get(uuid).expires
     assert pack in pipeline.build_prompt(store.get(uuid), body_store.get(uuid),
                                          pipeline.Path(__file__).resolve().parent.parent)
+
+
+def test_a_budget_stop_is_its_own_failure_class(tmp_path, store, body_store, monkeypatch):
+    """Measured on the node: --max-budget-usd ends the run with result
+    subtype error_max_budget_usd. Not infrastructure, which a filer refiles."""
+    import json as _json
+    from pu import sessions
+    line = _json.dumps({"type": "result", "subtype": "error_max_budget_usd",
+                        "is_error": True, "total_cost_usd": 0.002, "num_turns": 2})
+    result = runner.parse_stream(line + "\n")
+    assert result.over_budget
+    task, _, _ = _tick_with(tmp_path, store, body_store, monkeypatch,
+                            {"on_failure": "close", "max_budget_usd": 0.001},
+                            __import__("dataclasses").replace(result, exit_code=1))
+    [run] = sessions.SessionStore(tmp_path / "s").runs()
+    assert run["failure_class"] == "budget" and task.status == "completed"

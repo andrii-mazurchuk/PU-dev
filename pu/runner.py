@@ -92,6 +92,13 @@ class SessionResult:
     tokens: dict = dataclasses.field(default_factory=dict)
     raw_stream: str = ""
     timed_out: bool = False
+    # The final result line's subtype, e.g. `error_max_budget_usd` when the
+    # type's --max-budget-usd stopped it (measured on the node, 2026-12-17).
+    subtype: str | None = None
+
+    @property
+    def over_budget(self) -> bool:
+        return (self.subtype or "").startswith("error_max_budget")
 
     @property
     def ok(self) -> bool:
@@ -265,6 +272,7 @@ def parse_stream(stdout: str) -> SessionResult:
         duration_ms=final.get("duration_ms"),
         num_turns=final.get("num_turns"),
         is_error=final.get("is_error"),
+        subtype=final.get("subtype"),
         tool_calls=tuple(tool_calls),
         models_used=models,
         permission_denials=tuple(denials),

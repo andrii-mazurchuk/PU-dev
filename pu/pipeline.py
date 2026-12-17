@@ -516,6 +516,8 @@ def _settle(
         return _fail(store, task, why, mcp_bridge_url, close, tell)
     if result.timed_out:
         return fail("infrastructure: timed out, killed")
+    if result.over_budget:
+        return fail("budget: stopped at the type's max_budget_usd")
     if not result.ok:
         return fail(f"infrastructure: exit {result.exit_code}")
     answer = (result.text or "").strip()
@@ -1260,7 +1262,11 @@ def _run_claimed(
     outcome, detail = _settle(store, task, result, mcp_bridge_url,
                               close, stype.notify)
     failure_class = None
-    if result.timed_out or not result.ok or not (result.text or "").strip():
+    if result.over_budget:
+        # Not infrastructure: a refile would hit the same cap. Its own class
+        # so whoever filed the task can tell (spec-driver refiles infra).
+        failure_class = "budget"
+    elif result.timed_out or not result.ok or not (result.text or "").strip():
         failure_class = "infrastructure"
     elif report_mod.parse(result.text).outcome == "failed":
         failure_class = "agent"
