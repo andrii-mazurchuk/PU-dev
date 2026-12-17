@@ -193,5 +193,6 @@ def test_the_message_travels_under_the_configured_argument():
         "http://bridge", "sessions paused", source_unit="pu",
         tool="push_notification", arg="content", opener=opener,
     ) is True
-    assert captured["body"]["args"] == {"content": "sessions paused"}
+    assert captured["body"]["args"] == {"content": "sessions paused",
+                                        "verbatim": True, "source": "pu"}
     assert captured["body"]["tool"] == "push_notification"
