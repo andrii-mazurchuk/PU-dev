@@ -121,13 +121,16 @@ def test_close_on_failure_closes_at_once_and_quietly(
     assert seen["timeout"] == 90 and seen["tools"] == () and seen["deny"] == ("Bash",)
 
 
-def test_a_timed_out_run_is_an_infrastructure_failure(
+def test_a_timed_out_run_has_its_own_failure_class(
         tmp_path, store, body_store, monkeypatch):
     task, _, seen = _tick_with(
         tmp_path, store, body_store, monkeypatch, {},
         runner.SessionResult(-9, text="", timed_out=True))
     assert task.status == "pending"  # default policy: retried once
     assert any("timed out" in a for a in task.annotations)
+    from pu import sessions
+    [run] = sessions.SessionStore(tmp_path / "s").runs()
+    assert run["failure_class"] == "timeout"
     assert seen["timeout"] == 3600
 
 

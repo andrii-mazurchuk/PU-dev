@@ -1266,7 +1266,11 @@ def _run_claimed(
         # Not infrastructure: a refile would hit the same cap. Its own class
         # so whoever filed the task can tell (spec-driver refiles infra).
         failure_class = "budget"
-    elif result.timed_out or not result.ok or not (result.text or "").strip():
+    elif result.timed_out:
+        # Likewise: a run that outlives its timeout will most likely do so
+        # again, so it is not the refile-freely infrastructure class.
+        failure_class = "timeout"
+    elif not result.ok or not (result.text or "").strip():
         failure_class = "infrastructure"
     elif report_mod.parse(result.text).outcome == "failed":
         failure_class = "agent"
