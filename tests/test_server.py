@@ -73,6 +73,20 @@ def test_stats_envelope(base_url):
     # The running build, for the node to compare against the pin: null here,
     # because no gateway injected HOLONIC_GIT_SHA.
     assert "git_sha" in payload["metrics"]
+    assert payload["metrics"]["in_flight"] == 0
+
+
+def test_stats_counts_a_running_session_as_in_flight(base_url):
+    from pu import pipeline
+    with pipeline._RUNNING_LOCK:
+        pipeline._RUNNING["t-in-flight"] = {"session_type": "research",
+                                            "started_at": "2026-12-17T00:00:00+00:00"}
+    try:
+        _, payload = get(f"{base_url}/stats")
+        assert payload["metrics"]["in_flight"] == 1
+    finally:
+        with pipeline._RUNNING_LOCK:
+            pipeline._RUNNING.pop("t-in-flight", None)
 
 
 def test_stats_reports_the_build_the_gateway_injected(store, body_store, monkeypatch):

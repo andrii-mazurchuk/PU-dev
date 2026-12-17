@@ -982,6 +982,11 @@ def stats(
         # the gateway injects the pinned commit into an image. Null outside
         # one -- a checkout knows its own build from .git.
         "git_sha": os.environ.get("HOLONIC_GIT_SHA") or None,
+        # Work a restart would kill (UNIT_STANDARDS.md, "Work in flight",
+        # ticket 6209ce68): the sessions running now. deploy.sh refuses
+        # while it is above zero. Queued tasks survive a restart and do not
+        # count.
+        "in_flight": len(pipeline.running()),
     }
 
 
