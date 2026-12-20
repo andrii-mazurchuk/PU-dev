@@ -61,7 +61,6 @@ def test_import_does_not_validate_so_our_own_check_is_the_guard(store):
     smuggled = store.export("status:pending")[0]
     assert smuggled.kind == "nonsense", "import accepted it, as measured"
     # ...and the record is inert: no session type, so nothing can run it.
-    assert smuggled.session_type is None
     assert smuggled.runnable is False
 
     # The guard that actually applies to us:

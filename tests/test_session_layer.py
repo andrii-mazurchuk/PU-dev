@@ -72,31 +72,11 @@ def test_a_sop_without_a_description_is_broken(tmp_path):
 # -- session types ---------------------------------------------------------
 
 
-def test_the_session_types_are_discovered():
-    found = session_types.discover(UNIT_ROOT / "session_types")
-    assert set(found) == {"research", "execution"}
-
-
-def test_every_selectable_type_has_a_tool_grant():
-    """A type with no grant stalls silently: every tool call sits behind a
-    permission prompt nobody is there to answer."""
-    for name, stype in session_types.discover(UNIT_ROOT / "session_types").items():
-        if name not in records.SESSION_TYPE_FOR_KIND.values():
-            continue
-        assert stype.allowed_tools, name
-
-
-def test_research_may_not_write_files():
-    research = session_types.discover(UNIT_ROOT / "session_types")["research"]
-    assert "Write" not in research.allowed_tools
-    assert "Edit" not in research.allowed_tools
-
-
-def test_a_directory_without_claude_md_is_not_a_session_type(tmp_path):
-    (tmp_path / "notatype").mkdir()
-    (tmp_path / "atype").mkdir()
-    (tmp_path / "atype" / "CLAUDE.md").write_text("x", encoding="utf-8")
-    assert set(session_types.discover(tmp_path)) == {"atype"}
+def test_there_are_no_built_in_session_types():
+    """Removed 2026-12-20 (Andrey): every type is an authored record that
+    can be switched off and deleted. No store, no types."""
+    assert session_types.discover(None) == {}
+    assert not (UNIT_ROOT / "session_types").exists()
 
 
 # -- the runner ------------------------------------------------------------
@@ -226,30 +206,6 @@ def test_prepare_copies_skills_but_never_overwrites(tmp_path):
     assert report.skipped_existing == ("keep/SKILL.md",)
     # The repo's own version always wins. This unit is a guest.
     assert (existing / "SKILL.md").read_text(encoding="utf-8") == "theirs"
-
-
-def test_the_skills_this_unit_actually_ships_reach_a_target_repo(tmp_path):
-    """The other two tests here check the copy's semantics against synthetic
-    files. This one checks what really ships: an execution session runs in
-    the target repo, so a skill that is not copied there does not load at
-    all, and the failure is silent -- the session simply builds without it.
-
-    Its licence is asserted on too, because that copy is a redistribution
-    and MIT asks for the notice to travel with it."""
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    stype = Path(__file__).resolve().parent.parent / "session_types" / "execution"
-
-    report = repo_setup.prepare(repo, stype)
-
-    assert "ponytail/SKILL.md" in report.copied
-    assert "ponytail/LICENSE" in report.copied
-    assert (repo / ".claude" / "skills" / "ponytail" / "SKILL.md").exists()
-
-    # NOTICE.md sits outside `.claude/skills/` on purpose: it is this unit's
-    # own reasoning, and a repo pu works in has no business knowing pu exists.
-    assert not (repo / ".claude" / "NOTICE.md").exists()
-    assert not (repo / ".claude" / "skills" / "NOTICE.md").exists()
 
 
 def test_prepare_never_writes_a_settings_file(tmp_path):
@@ -664,8 +620,8 @@ def test_an_execution_tick_runs_in_the_repo_with_injected_instructions(
     assert result.ran
     # cwd is the repo, so its own CLAUDE.md and hooks apply...
     assert seen["cwd"] == repo
-    # ...which is exactly why ours is folded into the prompt instead.
-    assert "Execution session" in seen["prompt"]
+    # ...which is exactly why the type's own is folded into the prompt.
+    assert "Do the task." in seen["prompt"]
     assert "Write" in seen["allowed_tools"]
 
 
@@ -697,7 +653,7 @@ def test_the_prompt_names_an_interpreter_the_grant_actually_allows():
     root = Path(tempfile.mkdtemp())
     _write_sop(root, "integration", "How to integrate.")
     prompt = pipeline.build_prompt(task, None, root)
-    grant = session_types.ALLOWED_TOOLS["execution"]
+    grant = session_types.GRANTS["repo"].tools
     assert session_types.LOOKUP_COMMAND in prompt
     assert f"Bash({session_types.LOOKUP_COMMAND}:*)" in grant
 

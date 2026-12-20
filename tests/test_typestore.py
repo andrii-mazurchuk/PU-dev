@@ -213,16 +213,6 @@ def test_renaming_a_session_type_retires_the_old_name(tmp_path):
             / "CLAUDE.md").read_text(encoding="utf-8").endswith("do it\n")
 
 
-def test_a_rename_is_still_refused_a_committed_name(tmp_path):
-    from pu import service
-
-    store = typestore.TypeStore(tmp_path)
-    store.append({"name": "digest", "purpose": "p", "prompt": "x",
-                  "grant": "read", "origin": "authored"})
-    with pytest.raises(typestore.TypeStoreError):
-        service.rename_session_type(store, "digest", "execution")
-
-
 def test_a_deleted_session_type_is_gone_and_its_tasks_do_not_wait(tmp_path):
     """Andrey, 2026-11-29. Deleted means gone: not listed, and its claims
     stop holding tasks the way a switched-off type's do."""

@@ -5,8 +5,8 @@ repo's own `CLAUDE.md`, conventions and hooks apply. That is the whole
 reason for the choice: a per-repo verification gate is the strongest safety
 property available and it is wired there, not here.
 
-The cost is that this unit's `session_types/execution/.claude/skills/` no
-longer load from cwd. So they are copied in.
+The cost is that the session type's own `.claude/skills/` (in its
+directory under pu's state) no longer load from cwd. So they are copied in.
 
 Two rules govern the copy, and both are about not being destructive in
 someone else's repository:

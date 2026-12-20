@@ -16,25 +16,19 @@ from pu import session_types, typestore
 
 @dataclasses.dataclass(frozen=True)
 class FakeTask:
-    """Only what `for_task` reads. `session_type` is the kind's default, as
-    `records.Task` derives it from `SESSION_TYPE_FOR_KIND`."""
+    """Only what `for_task` reads."""
 
     kind: str | None = "execution"
     tags: tuple[str, ...] = ()
-    session_type: str | None = "execution"
 
 
 @pytest.fixture
 def types(tmp_path):
-    """The committed directories, plus whatever a test writes."""
-    committed = tmp_path / "committed"
-    for name in ("execution", "research"):
-        (committed / name).mkdir(parents=True)
-        (committed / name / "CLAUDE.md").write_text("x\n", encoding="utf-8")
+    """The authored types a test writes; there are no committed ones."""
     store = typestore.TypeStore(tmp_path / "state")
 
     def build():
-        return session_types.discover(committed, store=store)
+        return session_types.discover(store)
 
     return store, build
 
@@ -61,14 +55,11 @@ def test_a_type_that_is_not_enabled_claims_nothing(types):
                           claims={"kind": "execution", "tags": ["digest"]}))
 
     assert "digest" not in build()
-    assert session_types.for_task(
-        build(), FakeTask(tags=("digest",))).name == "execution"
+    assert session_types.for_task(build(), FakeTask(tags=("digest",))) is None
 
 
-def test_a_claiming_type_wins_over_the_kind_s_default(types):
-    """The delegation case. Without this the store is write-only: a runtime
-    type could exist and no task could ever reach it, because a task's
-    session type is derived from its kind alone."""
+def test_a_claiming_type_runs_the_task(types):
+    """The delegation case: the only way a task reaches a session."""
     store, build = types
     store.append(a_record(claims={"kind": "execution", "tags": ["digest"]}))
 
@@ -77,13 +68,13 @@ def test_a_claiming_type_wins_over_the_kind_s_default(types):
     assert chosen.allowed_tools.startswith("Read")
 
 
-def test_a_task_without_the_tag_still_gets_the_default(types):
-    """A claim narrows; it must not capture the kind. Otherwise writing one
-    type would silently re-route every execution task in the queue."""
+def test_a_task_no_type_claims_gets_none_and_waits(types):
+    """A claim narrows; it must not capture the kind. And there is no
+    default any more (2026-12-20): an unclaimed task has no session type."""
     store, build = types
     store.append(a_record(claims={"kind": "execution", "tags": ["digest"]}))
 
-    assert session_types.for_task(build(), FakeTask()).name == "execution"
+    assert session_types.for_task(build(), FakeTask()) is None
 
 
 def test_a_claim_without_a_kind_claims_nothing(types):
@@ -93,8 +84,7 @@ def test_a_claim_without_a_kind_claims_nothing(types):
     store, build = types
     store.append(a_record(claims={"tags": ["digest"]}))
 
-    assert session_types.for_task(
-        build(), FakeTask(tags=("digest",))).name == "execution"
+    assert session_types.for_task(build(), FakeTask(tags=("digest",))) is None
 
 
 def test_the_most_specific_claim_wins_and_ties_break_by_name(types):
@@ -118,20 +108,8 @@ def test_the_most_specific_claim_wins_and_ties_break_by_name(types):
         found, FakeTask(tags=("digest",))).name == "also-broad"
 
 
-def test_a_record_cannot_take_a_committed_type_s_name(types):
-    """`discover` resolves the collision in the directory's favour, so such
-    a record would be silently inert -- and a silently inert security
-    decision is worse than a refused one."""
-    store, _ = types
-
-    with pytest.raises(typestore.TypeStoreError, match="committed session type"):
-        store.append(a_record(name="execution", grant="repo"))
-
-
 def test_a_runtime_type_answers_its_properties_from_its_grant(types):
-    """The four committed types still answer from the name-keyed maps. A
-    record answers from `GRANTS`, and the two sources must not disagree
-    about what a grant permits."""
+    """A record answers from `GRANTS`."""
     store, build = types
     store.append(a_record(name="builder", grant="repo", model="opus"))
     store.append(a_record(name="looker", grant="read"))
@@ -144,10 +122,8 @@ def test_a_runtime_type_answers_its_properties_from_its_grant(types):
 
 
 def test_an_empty_grant_reads_as_absence_not_as_an_empty_string(types):
-    """`build_argv` emits no `--allowedTools` for a falsy value, which is
-    what the committed maps already do by omitting a name. Returning `""`
-    here would emit `--allowedTools ""` instead -- a different thing, and
-    the open question this deliberately does not answer."""
+    """`build_argv` emits no `--allowedTools` for a falsy value. Returning
+    `""` here would emit `--allowedTools ""` instead -- a different thing."""
     store, build = types
     store.append(a_record(name="mute", grant="none"))
 
@@ -180,8 +156,7 @@ def test_a_record_appended_by_hand_gets_its_file_generated(tmp_path):
         "grant": "read", "origin": "authored", "enabled": True})
     assert not (store.dirs / "hand-typed").exists()
 
-    (tmp_path / "committed").mkdir()
-    found = session_types.discover(tmp_path / "committed", store)
+    found = session_types.discover(store)
 
     generated = store.dirs / "hand-typed" / "CLAUDE.md"
     assert generated.exists()
@@ -200,8 +175,7 @@ def test_a_file_that_is_there_is_never_rewritten_behind_a_reader(tmp_path):
     target = store.dirs / "digest" / "CLAUDE.md"
     target.write_text("edited by hand\n", encoding="utf-8", newline="\n")
 
-    (tmp_path / "committed").mkdir()
-    session_types.discover(tmp_path / "committed", store)
+    session_types.discover(store)
 
     assert target.read_text(encoding="utf-8") == "edited by hand\n"
 

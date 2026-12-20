@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 
 // Delete for a trigger or an authored session type (Andrey, 2026-11-29). pu retires the record: gone from the listings,
-// history kept, the name free again. The caller hides this for built-in and declared types, which pu refuses anyway.
+// history kept, the name free again. The caller hides this for declared types, which pu refuses anyway.
 // onDelete resolves once pu has answered 200 (the caller then leaves the panel); a refusal shows pu's own words here.
 // pending and error are the starting state (the gallery shows them; the page starts idle).
 const AFTER = {

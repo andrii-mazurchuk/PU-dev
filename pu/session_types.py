@@ -49,11 +49,6 @@ LOOKUP_COMMAND = f"{INTERPRETER} {LOOKUP_SCRIPT}"
 LOOKUP = (f"Bash(python3 {LOOKUP_SCRIPT}:*),"
           f"Bash(python {LOOKUP_SCRIPT}:*)")
 
-ALLOWED_TOOLS: dict[str, str] = {
-    "research": f"Read,WebSearch,WebFetch,{LOOKUP}",
-    "execution": f"Bash,Read,Write,Edit,{LOOKUP}",
-}
-
 
 @dataclasses.dataclass(frozen=True)
 class Grant:
@@ -104,25 +99,6 @@ GRANTS: dict[str, Grant] = {
                   runs_in_target_repo=True),
 }
 
-# Which grant each of the directory-defined types would carry. Not wired
-# into the properties below yet, deliberately: that is the migration
-# ticket's job.
-GRANT_FOR_DIRECTORY_TYPE: dict[str, str] = {
-    "research": "web",
-    "execution": "repo",
-}
-
-# Absent means "whatever the CLI defaults to". Only set a model where the
-# work genuinely differs in reasoning load.
-MODELS: dict[str, str] = {}
-
-# A type that runs in the *target repository* rather than in its own
-# directory. That repo's own CLAUDE.md, conventions and hooks then apply,
-# which is the point -- a per-repo gate is the strongest safety property
-# available and it is wired there, not here. The cost is that this type's
-# own CLAUDE.md no longer loads from cwd, so it is injected instead.
-RUNS_IN_TARGET_REPO = frozenset({"execution"})
-
 # Every session the queue runs reaches holonic MCP, whatever its grant;
 # grants are local tools only (pu vision, 2026-10-24).
 #
@@ -155,40 +131,27 @@ class SessionType:
     name: str
     dir: Path
 
-    # Set for a runtime-authored type, None for one of the committed
-    # directories. Which source a type came from decides where every
-    # property below reads from, and nothing else in this unit has to care.
+    # Every type is a record now: the committed built-ins (execution,
+    # research) are gone (Andrey, 2026-12-20), so each one can be switched
+    # off and deleted like any other.
     record: dict | None = None
 
     @property
-    def grant(self) -> Grant | None:
-        """The permission bundle, or None for a directory-defined type --
-        those still answer from the name-keyed maps, which is the migration
-        decision rather than an oversight."""
-        if self.record is None:
-            return None
-        return GRANTS[self.record["grant"]]
+    def grant(self) -> Grant:
+        return GRANTS[(self.record or {}).get("grant") or "none"]
 
     @property
     def allowed_tools(self) -> str | None:
-        if self.record is not None:
-            # An empty tool string returns None, which is what absence from
-            # ALLOWED_TOOLS already means downstream: `build_argv` emits no
-            # `--allowedTools` at all for a falsy value. Whether that
-            # genuinely denies everything is an open question, and this
-            # property deliberately does not answer it -- it only has to
-            # avoid changing the answer.
-            return self.grant.tools or None
-        return ALLOWED_TOOLS.get(self.name)
+        # An empty tool string returns None: `build_argv` then emits no
+        # `--allowedTools` at all, and a headless session is allowed nothing.
+        return self.grant.tools or None
 
     @property
     def model(self) -> str | None:
-        if self.record is not None:
-            return self.record.get("model")
-        return MODELS.get(self.name)
+        return (self.record or {}).get("model")
 
     # -- the spec-migration knobs (ticket 35ce8ae0); absent means today's
-    # behaviour, and the committed directories never carry them.
+    # behaviour.
     @property
     def bridge_tools(self) -> tuple[str, ...] | None:
         """Named bridge/server tools replacing the wildcards; None = all."""
@@ -228,14 +191,11 @@ class SessionType:
 
     @property
     def runs_in_target_repo(self) -> bool:
-        if self.record is not None:
-            return self.grant.runs_in_target_repo
-        return self.name in RUNS_IN_TARGET_REPO
+        return self.grant.runs_in_target_repo
 
     @property
     def mcp_servers(self) -> tuple[str, ...]:
-        """Names from the MCP registry, attached to this type only. The
-        committed directories attach none beyond holonic."""
+        """Names from the MCP registry, attached to this type only."""
         return tuple((self.record or {}).get("mcp_servers") or ())
 
     @property
@@ -288,44 +248,25 @@ class SessionType:
             return ""
 
 
-def discover(session_types_dir: Path, store=None) -> dict[str, SessionType]:
-    """Every session type this unit can run, from both of its sources.
+def discover(store=None) -> dict[str, SessionType]:
+    """Every session type this unit can run: the enabled records.
 
-    **The committed directories stay the source for themselves** and the
-    store adds runtime-authored types beside them. That is the migration
-    decision rather than a halfway state.
-
-    A directory wins over a record of the same name. Such a record is
-    refused at the store, so this is defence in depth rather than the real
-    guard -- but a record able to shadow `execution` would be a record able
-    to redefine what `execution` is allowed to do.
+    There is no second source. The committed directory types (execution,
+    research) were removed on 2026-12-20 (Andrey): a type nobody could
+    switch off or delete was no design. A task no enabled type claims waits.
     """
-    root = Path(session_types_dir)
-    if not root.exists():
-        raise SessionTypeError(f"session types directory not found: {root}")
-
     found: dict[str, SessionType] = {}
-    if store is not None:
-        for name, record in sorted(store.current().items()):
-            # `enabled` is the switch, and this is the only place it has
-            # teeth. A record that is written but not enabled must not
-            # claim a task: writing one would otherwise be enough to start
-            # spending money, which is what the flag exists to prevent.
-            # The committed directories have no flag -- being
-            # committed *is* their approval.
-            if not record.get("enabled"):
-                continue
-            # A record appended to the log by hand has no generated file
-            # and no directory to run in. The record is the truth and the
-            # file is its artifact, so a missing artifact is rebuilt
-            # rather than being a session that runs with no instructions.
-            store.ensure_generated(record)
-            found[name] = SessionType(
-                name=name, dir=store.dirs / name, record=record)
-
-    for path in sorted(root.iterdir()):
-        if path.is_dir() and (path / "CLAUDE.md").exists():
-            found[path.name] = SessionType(name=path.name, dir=path)
+    if store is None:
+        return found
+    for name, record in sorted(store.current().items()):
+        # `enabled` is the switch: a record written but not enabled must not
+        # claim a task, or writing one would be enough to start spending.
+        if not record.get("enabled") or record.get("retired"):
+            continue
+        # A record appended to the log by hand has no generated file yet;
+        # the record is the truth and the file its artifact, so rebuild it.
+        store.ensure_generated(record)
+        found[name] = SessionType(name=name, dir=store.dirs / name, record=record)
     return found
 
 
@@ -355,4 +296,4 @@ def for_task(types: dict[str, SessionType], task) -> SessionType | None:
     claiming = [t for t in types.values() if t.claims(task.kind, task.tags)]
     if claiming:
         return sorted(claiming, key=lambda t: (-len(t.claim_tags), t.name))[0]
-    return types.get(task.session_type or "")
+    return None

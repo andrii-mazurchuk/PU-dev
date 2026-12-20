@@ -150,7 +150,6 @@ def as_dict(task: records.Task, body: str | None = None) -> dict[str, Any]:
         "urgency": task.urgency,
         "afk": task.afk,
         "active": task.active,
-        "session_type": task.session_type,
         "runnable": task.runnable,
     }
     if body is not None:

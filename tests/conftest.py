@@ -89,3 +89,38 @@ def no_real_logs_unit(monkeypatch, tmp_path_factory):
     from pu import logs_client
     monkeypatch.setattr(logs_client, "DEFAULT_PEERS_PATH",
                         tmp_path_factory.mktemp("nopeers") / "peers.json")
+
+
+# -- authored stand-ins for the removed built-ins ---------------------------
+#
+# pu had two committed session types, execution and research, that ran any
+# unclaimed afk task of their kind. They were removed on 2026-12-20 (Andrey):
+# every type is an authored record now. Most tick tests were written against
+# them, so a tick called without a type store gets two authored records with
+# the same grants. A test that passes its own type store is left alone.
+
+STAND_INS = (
+    {"name": "research", "purpose": "test stand-in", "prompt": "Research the task.",
+     "grant": "web", "origin": "authored", "enabled": True,
+     "claims": {"kind": "research"}},
+    {"name": "execution", "purpose": "test stand-in", "prompt": "Do the task.",
+     "grant": "repo", "origin": "authored", "enabled": True,
+     "claims": {"kind": "execution"}},
+)
+
+
+@pytest.fixture(autouse=True)
+def stand_in_types(monkeypatch, tmp_path_factory):
+    from pu import pipeline, typestore
+
+    real = pipeline.tick
+
+    def tick(*args, **kwargs):
+        if kwargs.get("type_store") is None:
+            store = typestore.TypeStore(tmp_path_factory.mktemp("types"))
+            for record in STAND_INS:
+                store.append(dict(record))
+            kwargs["type_store"] = store
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "tick", tick)

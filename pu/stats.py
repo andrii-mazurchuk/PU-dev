@@ -347,7 +347,7 @@ def tasks(store, now: datetime | None = None) -> dict[str, Any]:
     def audience(t) -> str:
         if t.kind in ("grilling", "prototype") or guards.NEEDS_HUMAN_TAG in t.tags:
             return "yours"
-        if t.kind in records.SESSION_TYPE_FOR_KIND and records.AFK_TAG in t.tags:
+        if t.kind in records.AGENT_KINDS and records.AFK_TAG in t.tags:
             return "agent"
         return "other"
 

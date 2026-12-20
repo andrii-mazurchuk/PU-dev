@@ -182,7 +182,6 @@ def test_a_map_is_never_runnable(base_url):
     _, task = get(f"{base_url}/tasks/{created['uuid']}")
     assert task["kind"] == "map"
     assert task["runnable"] is False
-    assert task["session_type"] is None
 
 
 def test_hitl_ticket_is_stored_but_never_runnable(base_url):

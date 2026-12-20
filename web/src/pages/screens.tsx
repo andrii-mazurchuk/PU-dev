@@ -223,7 +223,6 @@ const filterValues = () => ({ role: ["all", ...new Set(F.TYPES.map(t => t.role))
 /** A switch through pu's declared action: saving… while pu answers, then pu's own state, or pu's refusal in words. */
 function Toggle({ kind, name, initial, block }: { kind: "type" | "trigger"; name: string; initial: F.TypeOn; block?: string }) {
   const [pending, setPending] = useState<boolean>(), [saved, setSaved] = useState<boolean>(), [error, setError] = useState<string>(), [offNote, setOffNote] = useState(false)
-  const builtIn = kind === "type" && F.TYPES.find(t => t.name === name)?.unit.includes("built-in")
   // What pu accepted is shown until a poll brings pu's own record round to it; showing the older polled state in
   // between would make the next click send the same value again.
   const shown = pending ?? (saved !== undefined && saved !== (initial === "on") ? saved : undefined)
@@ -234,7 +233,7 @@ function Toggle({ kind, name, initial, block }: { kind: "type" | "trigger"; name
     try { await F.setEnabled(kind, name, on); setSaved(on); setOffNote(!on) } catch (e) { setError(`pu refused: ${(e as Error).message}`) }
     setPending(undefined)
   }
-  return <div className="flex flex-col gap-1"><StateSwitch name={name} state={state} pending={pending !== undefined} disabledReason={builtIn ? "built-in: always on" : block} error={error} onChange={set} />{offNote && <span role="status" className="text-xs text-muted-foreground">switched off · running sessions are not stopped</span>}</div>
+  return <div className="flex flex-col gap-1"><StateSwitch name={name} state={state} pending={pending !== undefined} disabledReason={block} error={error} onChange={set} />{offNote && <span role="status" className="text-xs text-muted-foreground">switched off · running sessions are not stopped</span>}</div>
 }
 function PauseAll({ block }: { block?: string }) {
   const [ask, setAsk] = useState(false), [pending, setPending] = useState<boolean>(), [saved, setSaved] = useState<boolean>(), [error, setError] = useState<string>()
@@ -325,7 +324,7 @@ const said = (p: Promise<string>) => p.catch(refused)
 
 function TypePanel() {
   const name = q("name") ?? "morning-brief", isNew = name === "new", t = F.TYPES.find(x => x.name === name) ?? F.TYPES[0]
-  const builtIn = !isNew && t.unit.includes("built-in"), state = useScreenState(), block = editBlock(state) ?? (builtIn ? "pu can't edit built-in types yet" : undefined)
+  const state = useScreenState(), block = editBlock(state)
   const record: F.ApiType = isNew ? { name: "", grant: "none", model: "haiku", agent_role: "system", purpose: "", prompt: "", mcp_servers: [], claims: {}, plugins: [] }
     : F.TYPE_RECORDS[t.name] ?? { name: t.name, grant: t.grant, model: t.model, agent_role: t.role, claims: {}, mcp_servers: [], plugins: [] }
   const back = "#/sessions"

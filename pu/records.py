@@ -65,10 +65,11 @@ KINDS: tuple[str, ...] = (
 # because its work is too heterogeneous to have earned a tool grant yet.
 #
 # `map` is a wayfinder map: a record with children, never itself worked.
-SESSION_TYPE_FOR_KIND: dict[str, str] = {
-    "execution": "execution",
-    "research": "research",
-}
+# The kinds an agent may ever run. A task of one of these runs only when an
+# enabled session type claims it: there are no built-in types any more
+# (Andrey, 2026-12-20), so an unclaimed task waits rather than falling to a
+# default nobody could switch off.
+AGENT_KINDS = frozenset({"execution", "research"})
 
 # The tag that opts a task in to being run by an agent at all. Absence means
 # no -- so a ticket type nobody has thought about cannot become
@@ -145,18 +146,10 @@ class Task:
         return self.start is not None
 
     @property
-    def session_type(self) -> str | None:
-        """The session type that may resolve this, or None if PU has no
-        way to run it."""
-        if self.kind is None:
-            return None
-        return SESSION_TYPE_FOR_KIND.get(self.kind)
-
-    @property
     def runnable(self) -> bool:
-        """Whether PU may select this at all. Both conditions, always:
-        an explicit AFK opt-in, and a kind with a session type behind it."""
-        return self.afk and self.session_type is not None
+        """Whether PU may consider this at all: an explicit AFK opt-in and an
+        agent kind. Which session runs it -- if any -- is the claims' call."""
+        return self.afk and self.kind in AGENT_KINDS
 
 
 def from_export(raw: dict[str, Any]) -> Task:

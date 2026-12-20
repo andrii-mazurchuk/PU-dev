@@ -968,8 +968,7 @@ def _tick(
     busy_repos = {r["repo"] for r in running.values() if r.get("repo")}
 
     try:
-        types = session_types_mod.discover(
-            unit_root / "session_types", store=type_store)
+        types = session_types_mod.discover(type_store)
     except session_types_mod.SessionTypeError as exc:
         return TickResult(ran=False, reason=str(exc), emitted=emitted)
     off = session_types_mod.switched_off(type_store)
@@ -979,22 +978,20 @@ def _tick(
                       for r in running.values()]
     spend: dict[str, float] | None = None
     held: set[str] = set()
+    unclaimed = 0
 
     for candidate in store.runnable():
-        # A runtime-authored type claiming this task's kind and tags wins
-        # over the kind's default. Runnability itself is unchanged and still
-        # default-deny through `records.SESSION_TYPE_FOR_KIND`: a claim
-        # chooses *which* session runs an already-runnable task, and cannot
-        # make a new kind runnable.
+        # The type claiming this task's kind and tags runs it. There is no
+        # default per kind any more (Andrey, 2026-12-20): a claim chooses
+        # which session runs an already-runnable task (`records.AGENT_KINDS`),
+        # and an unclaimed task waits.
         stype = session_types_mod.for_task({**off, **types}, candidate)
         if stype is not None and stype.name in off:
-            # Its type is switched off: the task waits rather than running
-            # under the kind's default instructions (ticket 5c16919e).
+            # Its type is switched off: the task waits (ticket 5c16919e).
             waiting.add(stype.name)
             continue
         if stype is None:
-            # A kind whose session type has no directory. Skipped and said
-            # out loud rather than silently passed over.
+            unclaimed += 1
             continue
 
         # A role that has left the gateway's registry takes its type with
@@ -1119,7 +1116,9 @@ def _tick(
             f"; waiting on switched-off types: {', '.join(sorted(waiting))}"
             if waiting else "") + (
             f"; held by scoped limits: {'; '.join(sorted(held))}"
-            if held else ""))
+            if held else "") + (
+            f"; {unclaimed} waiting with no session type claiming them"
+            if unclaimed else ""))
 
 
 # -- the network hold (ticket dc392e86) ---------------------------------------

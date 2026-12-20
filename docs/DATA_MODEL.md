@@ -28,8 +28,7 @@ Four derived properties, none stored:
 |---|---|---|
 | `afk` | `"afk" in tags` | `pu/records.py:109` |
 | `active` | `start is not None` — i.e. claimed | `pu/records.py:114` |
-| `session_type` | `SESSION_TYPE_FOR_KIND.get(kind)` | `pu/records.py:121` |
-| `runnable` | `afk and session_type is not None` | `pu/records.py:129` |
+| `runnable` | `afk and kind in AGENT_KINDS`. Which type runs it is the claims' call (no built-ins since 2026-12-20). | `pu/records.py` |
 
 ### Identity is `uuid`, never `id`
 
@@ -60,12 +59,13 @@ of `uda.kind.values` as the sort order for the attribute.
 execution, research, task, prototype, grilling, map
 ```
 
-`SESSION_TYPE_FOR_KIND` (`pu/records.py:69`) maps only two of them:
+`AGENT_KINDS` (`pu/records.py`) admits only two of them. Since 2026-12-20
+there is no default type per kind: an authored type has to claim the task.
 
-| kind | session type | why |
+| kind | agent-runnable | why |
 |---|---|---|
-| `execution` | `execution` | changing code in a repository |
-| `research` | `research` | finding a fact a decision waits on |
+| `execution` | yes, if claimed | changing code in a repository |
+| `research` | yes, if claimed | finding a fact a decision waits on |
 | `task` | — | wayfinder's do-rather-than-decide type. Absent **for now**: its work is too heterogeneous to have earned a tool grant. |
 | `prototype` | — | human-in-the-loop by nature. Absent **permanently**. |
 | `grilling` | — | human-in-the-loop by nature. Absent **permanently**. |

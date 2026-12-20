@@ -149,18 +149,6 @@ def _validate(record: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
         raise TypeStoreError(f"not a usable session-type name: {name!r}")
 
-    # The committed types answer from the name-keyed maps in code, so a
-    # record of the same name would be a record that looks authoritative and
-    # is not. `discover` resolves the collision in the directories' favour,
-    # which means such a record would be silently inert -- and a silently
-    # inert security decision is worse than a refused one. Named here so the
-    # person writing it finds out immediately.
-    if name in session_types.GRANT_FOR_DIRECTORY_TYPE:
-        raise TypeStoreError(
-            f"{name!r} is a committed session type, defined by its directory "
-            f"and its grant in code. A record cannot redefine it; choose "
-            f"another name")
-
     grant = record["grant"]
     if grant not in session_types.GRANTS:
         raise TypeStoreError(

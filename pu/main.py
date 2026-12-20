@@ -159,9 +159,8 @@ def main() -> None:
     store = taskstore.TaskStore(data_location=taskdata, base_cmd=base_cmd)
     body_store = bodies.BodyStore(state / "bodies")
     session_store = sessions.SessionStore(state / "sessions")
-    # Runtime-authored session types live in private storage, not in
-    # this repo -- the committed directories are still read from
-    # `unit_root/session_types` until the migration unifies them.
+    # Every session type is a runtime record in private storage; there are
+    # no committed types (removed 2026-12-20).
     type_store = typestore.TypeStore(state)
     trigger_store = triggers.TriggerStore(state)
 

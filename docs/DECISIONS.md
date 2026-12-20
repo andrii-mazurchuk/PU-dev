@@ -164,6 +164,23 @@ a person's hooks are theirs and nothing here should switch them off.
 
 ## The session layer
 
+### No built-in session types (2026-12-20, Andrey) — supersedes the committed types below
+
+The committed `execution` and `research` directories are gone, along with
+`ALLOWED_TOOLS`, `GRANT_FOR_DIRECTORY_TYPE`, `MODELS`, `RUNS_IN_TARGET_REPO`
+and `SESSION_TYPE_FOR_KIND`. They could not be switched off or deleted,
+which Andrey ruled was no design.
+
+- Every session type is now an authored record. It can be switched off,
+  renamed and deleted.
+- `records.AGENT_KINDS` (`execution`, `research`) still gates which tasks may
+  run at all.
+- **Which** type runs a task is only ever the claims' decision. An afk task
+  no enabled type claims waits; the tick reason counts it.
+- The ponytail skill that shipped with `execution` went with it.
+
+Read the sections below that mention those names as history.
+
 ### Nothing multi-line ever goes in argv — **measured**
 
 On Windows the Claude CLI is an **npm batch shim**, and a command line

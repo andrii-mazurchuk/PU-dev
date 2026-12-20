@@ -212,8 +212,6 @@ type ApiTick = { at: string; ran: boolean; reason?: string; session_type?: strin
 type ApiSpend = { periods: { period: string; cost_usd: number }[]; total_usd: number }
 
 // ---- adapting them to what the pages read -----------------------------------------------------------------
-const BUILTINS = ["execution", "research"]
-const DEFAULT_FOR_KIND: Record<string, string> = { execution: "execution", research: "research" }
 const isoDay = (back: number) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10)
 const pad = (n: number) => String(n).padStart(2, "0")
 const at = (iso?: string | null) => { if (!iso) return ""; const d = new Date(iso); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
@@ -293,7 +291,7 @@ function apply(d: Input) {
   }), r => r.id!)
   RUN_DETAIL = detail
 
-  // session types: the records, plus the built-ins (directories, not records)
+  // session types: the records -- there are no built-ins (removed 2026-12-20)
   const runsOf = (name: string) => week.filter(r => r.session_type === name)
   const typeOf = (name: string, unit: string, on: S.TypeOn, role: string, grant: string, model: string): S.SessionType => {
     const rs = runsOf(name), costs = rs.map(r => r.cost_usd ?? 0), last = d.runs.find(r => r.session_type === name)
@@ -307,7 +305,6 @@ function apply(d: Input) {
   const live = d.types.filter(t => !t.retired)
   TYPES = merge(TYPES === S.TYPES ? [] : TYPES, [
     ...live.map(t => typeOf(t.name, t.name.includes(".") ? t.name.split(".")[0] : "pu", t.enabled === true ? "on" : never.has(t.name) ? "never activated" : "off", t.agent_role ?? "system", t.grant, t.model ?? "default")),
-    ...BUILTINS.filter(n => !live.some(t => t.name === n)).map(n => typeOf(n, "pu (built-in)", "on", "system", n === "execution" ? "repo" : n === "research" ? "web" : "none", "default")),
   ], t => t.name)
   RETIRED = d.types.filter(t => t.retired).map(t => t.name)
   TYPE_RECORDS = Object.fromEntries(live.map(t => [t.name, t]))
@@ -317,7 +314,7 @@ function apply(d: Input) {
     const kind = g.emits?.kind ?? "", tags = g.emits?.tags ?? []
     const fits = live.filter(t => t.claims?.kind === kind && (t.claims.tags ?? []).every(x => tags.includes(x)))
       .sort((a, b) => (b.claims?.tags?.length ?? 0) - (a.claims?.tags?.length ?? 0))
-    return fits[0]?.name ?? DEFAULT_FOR_KIND[kind] ?? ""
+    return fits[0]?.name ?? ""
   }
   const liveTriggers = d.triggers.filter(g => !g.retired)
   TRIGGER_RECORDS = Object.fromEntries(liveTriggers.map(g => [g.name, g]))

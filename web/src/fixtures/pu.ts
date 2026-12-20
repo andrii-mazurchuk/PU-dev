@@ -66,9 +66,6 @@ export const TYPES: SessionType[] = [
   { name: "pu-self-review", unit: "pu", on: "off", role: "system", grant: "read", model: "haiku", last: "partial · 10-27 09:00 · $0.12", lastRun: true, runs: 1, cost: 0.12, costs: [0.12, 0.12, 0.12, 0.12, 0.12] },
   { name: "ai-news", unit: "pu", on: "needs re-approval", role: "researcher", grant: "web", model: "haiku", last: "failed · 05:40 · $0.04", lastRun: true, runs: 2, cost: 0.08, costs: [0.04, 0.04, 0.04, 0.04, 0.04] },
   { name: "mu-spec.verify-layer", unit: "mu-spec", on: "off", role: "system", grant: "web", model: "sonnet", last: "done · 10-21 · $0.58", lastRun: true, runs: 0, cost: 0, costs: [0, 0, 0, 0, 0] },
-  { name: "execution", unit: "pu (built-in)", on: "on", role: "system", grant: "repo", model: "sonnet", last: "resolved · 10-01 · $0.61", lastRun: true, runs: 0, cost: 0, costs: [0, 0, 0, 0, 0] },
-  { name: "research", unit: "pu (built-in)", on: "on", role: "system", grant: "web", model: "sonnet", last: "resolved · 09-28 · $0.44", lastRun: true, runs: 0, cost: 0, costs: [0, 0, 0, 0, 0] },
-  { name: "intake", unit: "pu (built-in)", on: "on", role: "system", grant: "read", model: "haiku", last: "not run yet", lastRun: false, runs: 0, cost: 0, costs: [0, 0, 0, 0, 0] },
 ]
 export type Trigger = { name: string; src: string; kind: string; type: string; health: string; on: TypeOn; fires: number; expired: number }
 export const TRIGGERS: Trigger[] = [
@@ -135,7 +132,7 @@ export const FIXTURE_NOTE = "Run figures are a fixture: what pu shows once the 5
 // API (pu web/src/lib/live.ts ApiType / ApiTrigger), so the forms port with only their save and dry-run calls swapped.
 export type ApiType = { name: string; purpose?: string; prompt?: string; mcp_servers?: string[]; agent_role?: string; grant: string; model?: string; claims?: { kind?: string; tags?: string[] }; plugins?: string[]; origin?: string }
 export type ApiTrigger = { name: string; purpose?: string; source: { kind: string; url?: string; every_seconds?: number; cron?: string; tz?: string; items_path?: string; id_path?: string }; emits?: { kind?: string; tags?: string[]; priority?: string; title?: string; afk?: boolean; stale_after_seconds?: number }; predicate?: [string, string, unknown][] }
-const CLAIMS: Record<string, [string, string[]]> = { "morning-brief": ["task", ["brief"]], "hn-watch": ["research", ["hn"]], "job-watch": ["research", ["jobs"]], "pu-self-review": ["task", ["review"]], "ai-news": ["research", ["news"]], "mu-spec.verify-layer": ["execution", ["verify"]], execution: ["execution", []], research: ["research", []], intake: ["task", ["intake"]] }
+const CLAIMS: Record<string, [string, string[]]> = { "morning-brief": ["task", ["brief"]], "hn-watch": ["research", ["hn"]], "job-watch": ["research", ["jobs"]], "pu-self-review": ["task", ["review"]], "ai-news": ["research", ["news"]], "mu-spec.verify-layer": ["execution", ["verify"]] }
 export const TYPE_RECORDS: Record<string, ApiType> = Object.fromEntries(TYPES.map(t => [t.name, {
   name: t.name, grant: t.grant, model: t.model, agent_role: t.role, mcp_servers: t.name === "morning-brief" ? ["telegram-push"] : [], plugins: [],
   purpose: t.name === "morning-brief" ? "Write the 07:00 brief from yesterday's runs and the queue" : `Handle ${t.name} tasks`,

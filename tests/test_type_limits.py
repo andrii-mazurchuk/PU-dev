@@ -179,6 +179,8 @@ def test_a_held_scope_skips_its_task_and_the_next_one_runs(
     types = typestore.TypeStore(tmp_path / "types")
     types.append(dict(BASE, enabled=True, sub_role="spec",
                       claims={"kind": "research", "tags": ["spec"]}))
+    types.append(dict(BASE, name="lookup", enabled=True,
+                      claims={"kind": "research"}))
     held = store.add("audit", tags=["afk", "spec"], kind="research", priority="H")
     free = store.add("look something up", tags=["afk"], kind="research")
     control.set_scope_limits(tmp_path, "system.spec", {"max_concurrent": 0})
