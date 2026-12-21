@@ -218,7 +218,7 @@ TOOLS = [
     },
     {
         "name": "write_session_type",
-        "description": "Write a session type. One call for create and update: `name` is the identity and the store is append-only, so writing an existing name adds a revision rather than replacing one. `grant` is the permission bundle and is one of none, read, web, repo -- `repo` runs the session in a target repository. A type is **created inactive** whatever `enabled` says, so creating and activating are two calls. A type only runs once `enabled` is true. **Changing what a live type may do switches it off for new runs** -- grant, agent_role, mcp_servers, plugins or claims -- so activate it again after reviewing the change. A prompt or purpose edit keeps it on. A running session is never stopped by any edit. A write that touches only `enabled` is the activation path. `origin` is set by this unit and is refused if sent.",
+        "description": "Write a session type. One call for create and update: `name` is the identity and the store is append-only, so writing an existing name adds a revision rather than replacing one. `grant` is the permission bundle and is one of none, read, web, repo -- `repo` runs the session in a target repository. A type is **created inactive** whatever `enabled` says, so creating and activating are two calls. A type only runs once `enabled` is true. **Changing what a live type may do switches it off for new runs** -- grant, agent_role, mcp_servers, plugins or claims -- so activate it again after reviewing the change. A prompt or purpose edit keeps it on. A running session is never stopped by any edit. **Fields you leave out keep their current value**; send null to remove one. A new type needs purpose, prompt and grant. `{name, enabled: true}` alone is the activation write. `origin` is set by this unit and is refused if sent.",
         "method": "POST",
         "path": "/session-types",
         "input_schema": {
@@ -244,7 +244,7 @@ TOOLS = [
                 "notify": {"type": "boolean", "description": "false silences this type's failure and handover notices to the owner; default true"},
                 "sub_role": {"type": "string", "description": "the sub-role under agent_role this type's runs count against for scoped limits, e.g. spec -> scope system.spec"},
             },
-            "required": ["name", "purpose", "prompt", "grant"],
+            "required": ["name"],
         },
     },
     {
@@ -278,7 +278,7 @@ TOOLS = [
     },
     {
         "name": "write_trigger",
-        "description": "Write a trigger. One call for create and update: `name` is the identity and the store is append-only, so writing an existing name adds a revision. A trigger is **created inactive** whatever `enabled` says, and **editing a live one switches it off** -- an edit can change what it watches or what it creates. A write touching only `enabled` is the activation path. `source.kind` is http-json, rss, or schedule; a schedule fetches nothing and takes no predicate, its interval is the whole condition. The predicate is a flat ANDed list of [field, operator, value]; fields are count_since_fire, age_since_last_seen, or a dotted path into one fetched item. `emits` is the task a firing creates, and `emits.afk` true means an agent may run it alone -- which is what makes a trigger spend money unattended. `emits.priority` (high, medium, low; default medium) orders pu's queue -- high for runs meant for a specific time, like a morning brief; low for work that may run any time in a window. `emits.stale_after_seconds` closes the task as expired, and tells the owner, if no session has started it by then; a started run is never cut off. Every firing creates its own task, even while an earlier one from the same trigger is still open.",
+        "description": "Write a trigger. One call for create and update: `name` is the identity and the store is append-only, so writing an existing name adds a revision. **Fields you leave out keep their current value**; send null to remove one. A new trigger needs source; `{name, enabled: true}` alone is the activation write. A trigger is **created inactive** whatever `enabled` says, and **editing a live one switches it off** -- an edit can change what it watches or what it creates. A write touching only `enabled` is the activation path. `source.kind` is http-json, rss, or schedule; a schedule fetches nothing and takes no predicate, its interval is the whole condition. The predicate is a flat ANDed list of [field, operator, value]; fields are count_since_fire, age_since_last_seen, or a dotted path into one fetched item. `emits` is the task a firing creates, and `emits.afk` true means an agent may run it alone -- which is what makes a trigger spend money unattended. `emits.priority` (high, medium, low; default medium) orders pu's queue -- high for runs meant for a specific time, like a morning brief; low for work that may run any time in a window. `emits.stale_after_seconds` closes the task as expired, and tells the owner, if no session has started it by then; a started run is never cut off. Every firing creates its own task, even while an earlier one from the same trigger is still open.",
         "method": "POST",
         "path": "/triggers",
         "input_schema": {
@@ -317,7 +317,7 @@ TOOLS = [
                 },
                 "enabled": {"type": "boolean", "description": "a trigger is evaluated only while this is true. Ignored on the first write -- a new trigger is always created inactive."},
             },
-            "required": ["name", "source"],
+            "required": ["name"],
         },
     },
     {

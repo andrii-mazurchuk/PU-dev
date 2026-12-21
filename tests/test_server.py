@@ -471,17 +471,20 @@ def test_a_permission_change_on_a_live_type_switches_it_off(base_url):
     assert widened["grant"] == "web"
 
 
-def test_a_field_dropped_from_a_live_type_also_switches_it_off(base_url):
-    """Records are compared whole, not as a patch: the store holds a full
-    record per line, so a field the caller left out has been removed. Treating
-    that as unchanged would let an edit strip a field from a live type and
-    leave it running."""
+def test_a_field_removed_from_a_live_type_switches_it_off_and_omitting_keeps_it(base_url):
+    """A write is a patch (ticket 598b8ed1): a field left out keeps its
+    value, so it cannot strip one by accident. Removing one takes an explicit
+    null, and removing a permission field from a live type still switches
+    it off."""
     post(f"{base_url}/session-types", a_type(claims={"kind": "research"}))
     _, live = post(f"{base_url}/session-types",
                    a_type(claims={"kind": "research"}, enabled=True))
     assert live["enabled"] is True
 
-    _, edited = post(f"{base_url}/session-types", a_type(enabled=True))
+    _, kept = post(f"{base_url}/session-types", a_type(enabled=True))
+    assert kept["claims"] == {"kind": "research"} and kept["enabled"] is True
+
+    _, edited = post(f"{base_url}/session-types", dict(a_type(), claims=None))
     assert "claims" not in edited
     assert edited["enabled"] is False
 

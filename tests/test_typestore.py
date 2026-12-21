@@ -240,3 +240,44 @@ def test_a_declared_session_type_is_not_deleted_here(tmp_path):
                   "grant": "read", "origin": "declared"})
     with pytest.raises(service.ServiceError):
         service.delete_session_type(store, "digest")
+
+
+# -- a write keeps what it does not send (ticket 598b8ed1) -----------------
+
+
+def test_a_write_keeps_the_fields_it_omits_and_null_removes_one(tmp_path, monkeypatch):
+    """Found live 2026-12-21: a write without agent_role reset manager-alerts
+    to system and dropped its claims and model while it stayed enabled."""
+    from pu import service
+    monkeypatch.setattr(service.roles, "require", lambda role, *a: role)
+    monkeypatch.setattr(service.notify, "notify_owner", lambda *a, **k: None)
+    store = typestore.TypeStore(tmp_path)
+    service.write_session_type(store, {
+        "name": "alerts", "purpose": "p", "prompt": "x", "grant": "read",
+        "agent_role": "manager", "model": "sonnet",
+        "claims": {"kind": "research", "tags": ["alerts"]}})
+    on = service.write_session_type(store, {"name": "alerts", "enabled": True})
+    assert on["enabled"] is True and on["agent_role"] == "manager"
+
+    edited = service.write_session_type(store, {"name": "alerts", "prompt": "y"})
+    assert edited["prompt"] == "y" and edited["enabled"] is True
+    assert edited["claims"] == {"kind": "research", "tags": ["alerts"]}
+    assert (edited["agent_role"], edited["model"]) == ("manager", "sonnet")
+
+    cleared = service.write_session_type(store, {"name": "alerts", "model": None})
+    assert "model" not in cleared and cleared["enabled"] is True
+
+
+def test_a_trigger_write_keeps_its_emits(tmp_path, monkeypatch):
+    """Same trap on triggers (ticket f4adc339): {name, source, enabled}
+    dropped emits and purpose."""
+    from pu import service, triggers
+    monkeypatch.setattr(service.notify, "notify_owner", lambda *a, **k: None)
+    store = triggers.TriggerStore(tmp_path)
+    service.write_trigger(store, {
+        "name": "nightly", "purpose": "p",
+        "source": {"kind": "schedule", "cron": "0 3 * * *", "tz": "Europe/Warsaw"},
+        "emits": {"kind": "research", "tags": ["n"]}})
+    on = service.write_trigger(store, {"name": "nightly", "enabled": True})
+    assert on["enabled"] is True and on["emits"] == {"kind": "research", "tags": ["n"]}
+    assert on["purpose"] == "p"

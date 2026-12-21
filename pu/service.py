@@ -589,6 +589,25 @@ def get_trigger_cursor(trigger_store, name: str) -> dict[str, Any] | None:
     return trigger_store.cursor(name)
 
 
+def _live(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A retired record is a name that was given up: writing it again is a
+    new record, not an edit of the old one."""
+    return None if record is None or record.get("retired") else record
+
+
+def _merged(previous: dict[str, Any] | None,
+            payload: dict[str, Any]) -> dict[str, Any]:
+    """A write changes the fields it sends and keeps the rest (ticket
+    598b8ed1). It used to be a full replace: a write without agent_role
+    reset a live type to system and dropped its claims and model while it
+    stayed enabled, and the documented enabled-only activation write was
+    refused. A field sent as null is removed."""
+    if previous is None:
+        return {k: v for k, v in payload.items() if v is not None}
+    kept = {k: v for k, v in previous.items() if k not in ("origin", "retired")}
+    return {k: v for k, v in {**kept, **payload}.items() if v is not None}
+
+
 def write_trigger(trigger_store, payload: dict[str, Any],
                   by_human: bool = False) -> dict[str, Any]:
     """Append one trigger record, under the same two activation rules.
@@ -606,9 +625,9 @@ def write_trigger(trigger_store, payload: dict[str, Any],
     if not isinstance(payload, dict):
         raise ServiceError("a trigger is a JSON object")
 
-    previous = trigger_store.get(payload.get("name") or "")
-    record, transition = apply_activation_rules(previous, dict(payload),
-                                                by_human=by_human)
+    previous = _live(trigger_store.get(payload.get("name") or ""))
+    record, transition = apply_activation_rules(
+        previous, _merged(previous, payload), by_human=by_human)
     written = trigger_store.append(record)
 
     emits = written.get("emits") or {}
@@ -1072,7 +1091,8 @@ def write_session_type(type_store, payload: dict[str, Any],
 
     # Read before the write, so every question below is answered about the
     # state from before this call rather than the one it just created.
-    previous = type_store.get(payload.get("name") or "")
+    previous = _live(type_store.get(payload.get("name") or ""))
+    payload = _merged(previous, payload)
     # The role defaults on both sides before they are compared. Otherwise a
     # record written before the field existed, re-sent with its default
     # spelled out, would read as an edit and switch a live type off. A
