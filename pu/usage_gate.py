@@ -184,20 +184,58 @@ def save_blocked_state(path: Path, reason: str | None) -> None:
     )
 
 
-def blocked_transition(previous: str | None, reason: str | None) -> str | None:
-    """The message to send, or None to stay quiet.
-
-    Quiet covers both steady states: still blocked for the same reason,
-    and still running. A *changed* reason is worth saying -- the five-hour
-    window giving way to the seven-day one is a different situation with a
-    different horizon.
-    """
-    if reason and reason != previous:
-        return (
-            f"Sessions paused: {reason}.\n"
-            f"Nothing is lost -- the queue is untouched and work resumes "
-            f"by itself once the window refills."
-        )
-    if previous and not reason:
-        return "Usage is back under the ceiling; sessions have resumed."
+def window_cycle(windows: dict[str, Any], ceilings: dict[str, float],
+                 now: float | None = None) -> str | None:
+    """Which window is over its ceiling, as `<window>@<resets_at>`, or None.
+    The same test as `check_usage_gate`, named by the window's cycle rather
+    than its percentage, so a notice can be sent once per cycle (ticket
+    a40c0ba8): the live percentage in the reason text re-notified on every
+    point it moved."""
+    now = time.time() if now is None else now
+    for window in WINDOWS:
+        ceiling = ceilings.get(window)
+        reading = windows.get(window)
+        if ceiling is None or not isinstance(reading, dict):
+            continue
+        utilization = reading.get("utilization")
+        resets_at = reading.get("resets_at")
+        if not isinstance(utilization, (int, float)):
+            continue
+        if isinstance(resets_at, (int, float)) and now >= resets_at:
+            continue
+        if utilization >= ceiling:
+            return f"{window}@{resets_at}"
     return None
+
+
+NOTICES_FILENAME = "usage_notices.json"
+
+
+def once_per_cycle(state_dir: Path, slot: str, cycle: str) -> bool:
+    """True the first time `cycle` is seen in `slot`, then False until the
+    slot holds another cycle. Best-effort: a lost file costs one repeat."""
+    path = Path(state_dir) / NOTICES_FILENAME
+    try:
+        told = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        told = {}
+    if not isinstance(told, dict):
+        told = {}
+    if told.get(slot) == cycle:
+        return False
+    told[slot] = cycle
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(told), encoding="utf-8", newline="\n")
+    except OSError:
+        pass
+    return True
+
+
+def last_cycle(state_dir: Path, slot: str) -> str | None:
+    try:
+        told = json.loads((Path(state_dir) / NOTICES_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return told.get(slot) if isinstance(told, dict) else None
+

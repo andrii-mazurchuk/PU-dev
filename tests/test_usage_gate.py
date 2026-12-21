@@ -99,33 +99,6 @@ def test_reads_what_the_gateway_wrote(tmp_path: Path):
 # --- notify once, not every tick ---------------------------------------
 
 
-def test_becoming_blocked_is_reported():
-    message = usage_gate.blocked_transition(None, "five_hour usage at 71%")
-    assert message and "71%" in message
-
-
-def test_staying_blocked_is_silent():
-    """The whole point: blocked can last hours, and a message per tick is
-    one every few minutes -- noise that teaches its reader to skip it."""
-    reason = "five_hour usage at 71%"
-    assert usage_gate.blocked_transition(reason, reason) is None
-
-
-def test_a_changed_reason_is_reported():
-    """Five-hour giving way to seven-day is a different horizon."""
-    assert usage_gate.blocked_transition(
-        "five_hour usage at 71%", "seven_day usage at 81%"
-    ) is not None
-
-
-def test_recovery_is_reported_once():
-    assert usage_gate.blocked_transition("five_hour usage at 71%", None) is not None
-
-
-def test_staying_unblocked_is_silent():
-    assert usage_gate.blocked_transition(None, None) is None
-
-
 def test_blocked_state_round_trips(tmp_path: Path):
     path = tmp_path / "state" / "usage_gate.json"
     usage_gate.save_blocked_state(path, "five_hour usage at 71%")
@@ -196,3 +169,49 @@ def test_the_message_travels_under_the_configured_argument():
     assert captured["body"]["args"] == {"content": "sessions paused",
                                         "verbatim": True, "source": "pu"}
     assert captured["body"]["tool"] == "push_notification"
+
+
+# -- at most one notice per window cycle (ticket a40c0ba8) -----------------
+#
+# Measured 2026-11-28: pu's usage notices were ~50 of Lain's ~80 weekly
+# pushes. Each reason carried the live percentage, so every point of change
+# re-notified, and flapping across a ceiling paused and resumed on repeat.
+
+
+def _gate_tick(tmp_path, monkeypatch, utilization, resets_at):
+    from pu import pipeline
+    sent = []
+    monkeypatch.setattr(pipeline.notify, "notify_owner",
+                        lambda url, text, **k: sent.append(text) or True)
+    windows = {"five_hour": {"utilization": utilization, "resets_at": resets_at}}
+    pipeline.usage_notice(tmp_path, None, windows, {"five_hour": 0.70})
+    return sent
+
+
+def test_one_pause_and_one_resume_per_window_cycle(tmp_path, monkeypatch):
+    later = 4_000_000_000
+    sent = []
+    for u in (0.71, 0.72, 0.69, 0.71, 0.73, 0.68):
+        sent += _gate_tick(tmp_path, monkeypatch, u, later)
+    assert [("paused" in m.lower(), "resumed" in m.lower()) for m in sent] == \
+        [(True, False), (False, True)]
+
+
+def test_a_new_window_cycle_may_notify_again(tmp_path, monkeypatch):
+    assert _gate_tick(tmp_path, monkeypatch, 0.71, 4_000_000_000)
+    assert _gate_tick(tmp_path, monkeypatch, 0.71, 4_000_018_000)
+
+
+def test_running_low_is_one_message_per_window_and_recovery_is_silent(
+        tmp_path, monkeypatch):
+    from pu import pipeline, sessions
+    monkeypatch.setenv("PU_MAX_CONCURRENT", "3")
+    sent = []
+    monkeypatch.setattr(pipeline.notify, "notify_owner",
+                        lambda url, text, **k: sent.append(text) or True)
+    store = sessions.SessionStore(tmp_path / "s")
+    for u in (0.62, 0.63, 0.64, 0.30, 0.62, 0.65):
+        pipeline._ceiling({}, store, "2026-12-21", tmp_path, None,
+                          {"five_hour": {"utilization": u, "resets_at": 4_000_000_000}},
+                          {"five_hour": 0.70})
+    assert len(sent) == 1 and "running low" in sent[0]

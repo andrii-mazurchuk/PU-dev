@@ -76,9 +76,10 @@ def test_within_the_runway_of_the_cap_the_ceiling_drops_to_one_once(
     assert pipeline._ceiling(policy, session_store, today, tmp_path, None) == 1
     assert len(sent) == 1 and "budget is running low" in sent[0]
 
-    # Without a cap there is no budget runway: the configured ceiling holds.
+    # Without a cap there is no budget runway: the configured ceiling holds,
+    # and leaving the runway is silent (ticket a40c0ba8).
     assert pipeline._ceiling({}, session_store, today, tmp_path, None) == 4
-    assert "recovered" in sent[-1]
+    assert len(sent) == 1
 
 
 def test_a_usage_window_inside_its_runway_also_drops_to_one(tmp_path, monkeypatch):

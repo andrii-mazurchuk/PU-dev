@@ -138,6 +138,37 @@ def reserved_cost(session_store) -> float:
                      for t in running), 6)
 
 
+def usage_notice(state_dir: Path, mcp_bridge_url, windows, ceilings,
+                 peers_path=None) -> None:
+    """Tell the owner when starts pause for account usage and when they
+    resume -- at most once each per window cycle (ticket a40c0ba8; Andrey,
+    2026-11-28: Lain messages only when something changes or is critical).
+    Flapping across the ceiling inside one cycle stays silent."""
+    cycle = usage_gate.window_cycle(windows, ceilings)
+    if cycle:
+        if usage_gate.once_per_cycle(state_dir, "paused", cycle):
+            reason = usage_gate.check_usage_gate(windows, ceilings)
+            notify.notify_owner(
+                mcp_bridge_url,
+                f"Sessions paused: {reason}.\nNothing is lost -- the queue is "
+                f"untouched and work resumes by itself once the window refills.",
+                source_unit=UNIT_NAME)
+            logs_client.record_event("gate_blocked", "unit", "pu", reason,
+                                     detail={"gate": "usage", "cycle": cycle},
+                                     peers_path=peers_path)
+        return
+    paused = usage_gate.last_cycle(state_dir, "paused")
+    if paused and usage_gate.once_per_cycle(state_dir, "resumed", paused):
+        notify.notify_owner(
+            mcp_bridge_url,
+            "Usage is back under the ceiling; sessions have resumed.",
+            source_unit=UNIT_NAME)
+        logs_client.record_event("gate_cleared", "unit", "pu",
+                                 "account usage back under its ceilings",
+                                 detail={"gate": "usage", "cycle": paused},
+                                 peers_path=peers_path)
+
+
 def _ceiling(policy, session_store, today: str, state_dir: Path,
              mcp_bridge_url: str | None, windows=None, ceilings=None) -> int:
     """How many sessions may run right now. Within the runway of the daily
@@ -146,7 +177,7 @@ def _ceiling(policy, session_store, today: str, state_dir: Path,
     every tick."""
     wanted = max_concurrent(state_dir=state_dir)
     edge = 1 - runway_fraction()
-    reason = None
+    reason = cycle = None
     cap = policy.get("daily_cost_cap_usd")
     if cap is not None:
         try:
@@ -154,6 +185,7 @@ def _ceiling(policy, session_store, today: str, state_dir: Path,
             projected = session_store.cost_since(today) + reserved_cost(session_store)
             if projected >= edge * cap:
                 reason = f"the budget is running low: ${projected:.2f} of the ${cap:.2f} daily cap, counting running sessions"
+                cycle = f"budget@{today}"
         except (TypeError, ValueError):
             pass
     for name, ceiling in (ceilings or {}).items():
@@ -162,21 +194,23 @@ def _ceiling(policy, session_store, today: str, state_dir: Path,
         if reason is None and isinstance(used, (int, float)) and used >= edge * ceiling:
             reason = (f"usage limits are running low: the {name.replace('_', '-')} "
                       f"window is at {used:.0%} of its {ceiling:.0%} ceiling")
+            cycle = f"{name}@{reading.get('resets_at')}"
     path = Path(state_dir) / "headroom.json"
     previous = usage_gate.load_blocked_state(path)
-    if reason != previous:
+    if (reason is None) != (previous is None):
         logs_client.record_event(
             "runway_on" if reason else "runway_off", "unit", "pu",
             reason or "budget and limits back outside the runway",
             detail={"max_concurrent": wanted})
+    if reason != previous:
+        usage_gate.save_blocked_state(path, reason)
+    # One "running low" per window cycle or budget day, and no "recovered":
+    # neither needs Andrey to act (ticket a40c0ba8).
+    if cycle and usage_gate.once_per_cycle(state_dir, "runway", cycle):
         notify.notify_owner(
             mcp_bridge_url,
-            f"pu: {reason}. One session at a time until it recovers."
-            if reason else
-            f"pu: budget and limits have recovered; up to {wanted} sessions "
-            f"may run at once again.",
+            f"pu: {reason}. One session at a time until it recovers.",
             source_unit=UNIT_NAME)
-        usage_gate.save_blocked_state(path, reason)
     return 1 if reason else wanted
 
 
@@ -899,23 +933,11 @@ def _tick(
     # The account-usage ceilings, in the same place and for the same
     # reason as the cost gate above: before selection, on every path in.
     # See holonic-node/docs/UNIT_STANDARDS.md, "Account-usage ceilings".
+    windows = usage_gate.read_usage(unit_root / usage_gate.USAGE_FILENAME)
     usage_blocked = usage_gate.check_usage_gate(
-        usage_gate.read_usage(unit_root / usage_gate.USAGE_FILENAME),
-        usage_gate.ceilings_from_env(),
-    )
-    # Reported on the transition rather than every tick. Blocked is a
-    # state that can last hours, and a message per tick is one every few
-    # minutes -- noise that teaches its own reader to skip it.
-    state_path = tracker_path.parent / "usage_gate.json"
-    previous = usage_gate.load_blocked_state(state_path)
-    message = usage_gate.blocked_transition(previous, usage_blocked)
-    if message is not None:
-        notify.notify_owner(mcp_bridge_url, message, source_unit=UNIT_NAME)
-        usage_gate.save_blocked_state(state_path, usage_blocked)
-        logs_client.record_event(
-            "gate_blocked" if usage_blocked else "gate_cleared", "unit", "pu",
-            usage_blocked or "account usage back under its ceilings",
-            detail={"gate": "usage"}, peers_path=peers_path)
+        windows, usage_gate.ceilings_from_env())
+    usage_notice(tracker_path.parent, mcp_bridge_url, windows,
+                 usage_gate.ceilings_from_env(), peers_path)
     if usage_blocked:
         return TickResult(ran=False, reason=usage_blocked)
 
