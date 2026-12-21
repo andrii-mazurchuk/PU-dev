@@ -56,7 +56,11 @@ REQUIRED = ("name", "purpose", "prompt", "grant", "origin")
 OPTIONAL = ("model", "mcp_servers", "plugins", "trigger", "enabled", "claims",
             "retired", "agent_role", "tools", "deny", "read_dirs",
             "max_budget_usd", "timeout_seconds", "on_failure", "notify",
-            "sub_role")
+            "sub_role", "cache_ttl")
+
+# The prompt-cache lifetimes the CLI accepts (ticket 9caa26fa). 5m writes
+# cost less (Opus $5/M vs $8/M) but miss when turns are over 5 min apart.
+CACHE_TTLS = ("5m", "1h")
 
 ON_FAILURE = ("retry", "close")
 
@@ -229,6 +233,8 @@ def _validate_limits(record: dict[str, Any]) -> None:
     if sub is not None and (not isinstance(sub, str) or not _NAME.match(sub)
                             or ".." in sub):
         raise TypeStoreError(f"not a usable sub_role: {sub!r}")
+    if record.get("cache_ttl") not in (None, *CACHE_TTLS):
+        raise TypeStoreError(f"cache_ttl is one of {CACHE_TTLS}")
 
 
 class TypeStore:

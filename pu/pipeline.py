@@ -1202,6 +1202,8 @@ def _limits(stype) -> dict[str, Any]:
         out["add_dirs"] = stype.read_dirs
     if stype.max_budget_usd is not None:
         out["max_budget_usd"] = stype.max_budget_usd
+    if stype.cache_ttl:
+        out["cache_ttl"] = stype.cache_ttl
     return out
 
 

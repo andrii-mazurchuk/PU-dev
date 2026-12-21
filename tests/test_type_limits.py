@@ -230,3 +230,34 @@ def test_a_budget_stop_is_its_own_failure_class(tmp_path, store, body_store, mon
                             __import__("dataclasses").replace(result, exit_code=1))
     [run] = sessions.SessionStore(tmp_path / "s").runs()
     assert run["failure_class"] == "budget" and task.status == "completed"
+
+
+# -- per-type prompt-cache lifetime (ticket 9caa26fa) ---------------------
+
+
+def test_cache_ttl_is_validated_and_reaches_the_session_env(tmp_path):
+    import sys
+    assert a_type(cache_ttl="5m").cache_ttl == "5m"
+    assert a_type().cache_ttl is None
+    with pytest.raises(typestore.TypeStoreError):
+        a_type(cache_ttl="10m")
+    seen = {}
+
+    def fake(argv, cwd, stdin, timeout=None, env=None):
+        seen["env"] = env
+        return runner.CompletedRun(0, "", "")
+    runner.run_session("p", None, runner=fake, cache_ttl="5m")
+    assert seen["env"] == {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
+
+    done = runner.subprocess_runner(
+        [sys.executable, "-c",
+         "import os; print(os.environ.get('CLAUDE_CODE_PROMPT_CACHE_TTL'))"],
+        tmp_path, "", env={"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"})
+    assert done.stdout.strip() == "5m"
+
+
+def test_a_type_s_cache_ttl_is_passed_at_launch(tmp_path, store, body_store, monkeypatch):
+    _, _, seen = _tick_with(tmp_path, store, body_store, monkeypatch,
+                            {"cache_ttl": "5m"},
+                            runner.SessionResult(0, text=pipeline_report()))
+    assert seen["cache_ttl"] == "5m"

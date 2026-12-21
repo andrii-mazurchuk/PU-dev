@@ -117,7 +117,8 @@ Runner = Callable[[Sequence[str], "Path | None", str], CompletedRun]
 
 
 def subprocess_runner(argv: Sequence[str], cwd: Path | None, stdin: str,
-                      timeout: float | None = None) -> CompletedRun:
+                      timeout: float | None = None,
+                      env: dict[str, str] | None = None) -> CompletedRun:
     """Run it, and past `timeout` kill it with everything it started.
 
     Its own process group, because the CLI starts MCP children that would
@@ -131,6 +132,7 @@ def subprocess_runner(argv: Sequence[str], cwd: Path | None, stdin: str,
         text=True, encoding="utf-8", errors="replace",
         start_new_session=posix,
         creationflags=0 if posix else subprocess.CREATE_NEW_PROCESS_GROUP,
+        env={**os.environ, **env} if env else None,
     )
     try:
         out, err = proc.communicate(stdin, timeout=timeout)
@@ -309,14 +311,22 @@ def run_session(
     add_dirs: Sequence[str] = (),
     max_budget_usd: float | None = None,
     timeout: float | None = None,
+    cache_ttl: str | None = None,
 ) -> SessionResult:
     argv = build_argv(
         allowed_tools, model, mcp_bridge_url, command or claude_command(),
         mcp_servers=mcp_servers, mcp_config_path=mcp_config_path,
         tools=tools, deny=deny, add_dirs=add_dirs, max_budget_usd=max_budget_usd,
     )
-    completed = (runner(argv, cwd, prompt, timeout=timeout) if timeout
-                 else runner(argv, cwd, prompt))
+    # Only what is set is passed, so a runner that predates a knob is called
+    # exactly as before. The cache lifetime is an env var, not a flag
+    # (CLAUDE_CODE_PROMPT_CACHE_TTL, CLI 2.1.242+; ticket 9caa26fa).
+    extra: dict = {}
+    if timeout:
+        extra["timeout"] = timeout
+    if cache_ttl:
+        extra["env"] = {"CLAUDE_CODE_PROMPT_CACHE_TTL": cache_ttl}
+    completed = runner(argv, cwd, prompt, **extra)
     parsed = parse_stream(completed.stdout)
     return dataclasses.replace(parsed, exit_code=completed.returncode,
                                timed_out=completed.timed_out)

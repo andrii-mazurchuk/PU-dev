@@ -179,6 +179,11 @@ class SessionType:
         return (self.record or {}).get("on_failure") or "retry"
 
     @property
+    def cache_ttl(self) -> str | None:
+        """`5m` or `1h`; None leaves the CLI default (1h on a subscription)."""
+        return (self.record or {}).get("cache_ttl")
+
+    @property
     def notify(self) -> bool:
         return (self.record or {}).get("notify", True)
 

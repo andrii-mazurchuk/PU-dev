@@ -841,6 +841,7 @@ def dry_run_session_type(
         "timeout_seconds": (record.get("timeout_seconds")
                             or pipeline.session_timeout()),
         "on_failure": record.get("on_failure") or "retry",
+        "cache_ttl": record.get("cache_ttl"),
         "note": "Nothing was written and nothing was launched.",
     }
     task_uuid = payload.get("task")

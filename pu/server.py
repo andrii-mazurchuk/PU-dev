@@ -243,6 +243,7 @@ TOOLS = [
                 "on_failure": {"type": "string", "enum": ["retry", "close"], "description": "retry (default): retry once, then hand to a person. close: close the task on its first failure and let whoever filed it decide"},
                 "notify": {"type": "boolean", "description": "false silences this type's failure and handover notices to the owner; default true"},
                 "sub_role": {"type": "string", "description": "the sub-role under agent_role this type's runs count against for scoped limits, e.g. spec -> scope system.spec"},
+                "cache_ttl": {"type": "string", "enum": ["5m", "1h"], "description": "prompt-cache lifetime for this type's sessions: 5m writes are cheaper but miss when turns are over 5 minutes apart; absent means the CLI default (1h on a subscription)"},
             },
             "required": ["name"],
         },
