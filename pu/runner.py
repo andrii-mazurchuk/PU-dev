@@ -159,6 +159,7 @@ def build_argv(
     deny: Sequence[str] = (),
     add_dirs: Sequence[str] = (),
     max_budget_usd: float | None = None,
+    append_system_prompt_file: str | None = None,
 ) -> list[str]:
     """The command, exactly.
 
@@ -208,6 +209,9 @@ def build_argv(
         argv += ["--disallowedTools", ",".join(deny)]
     if max_budget_usd is not None:
         argv += ["--max-budget-usd", f"{max_budget_usd:g}"]
+    if append_system_prompt_file:
+        # A path, one line: safe through the batch shim (see module note).
+        argv += ["--append-system-prompt-file", append_system_prompt_file]
 
     argv += ["--output-format", "stream-json", "--verbose"]
     return argv
@@ -312,11 +316,13 @@ def run_session(
     max_budget_usd: float | None = None,
     timeout: float | None = None,
     cache_ttl: str | None = None,
+    append_system_prompt_file: str | None = None,
 ) -> SessionResult:
     argv = build_argv(
         allowed_tools, model, mcp_bridge_url, command or claude_command(),
         mcp_servers=mcp_servers, mcp_config_path=mcp_config_path,
         tools=tools, deny=deny, add_dirs=add_dirs, max_budget_usd=max_budget_usd,
+        append_system_prompt_file=append_system_prompt_file,
     )
     # Only what is set is passed, so a runner that predates a knob is called
     # exactly as before. The cache lifetime is an env var, not a flag

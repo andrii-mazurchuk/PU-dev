@@ -246,6 +246,16 @@ A runtime-authored session type may also carry:
 | `notify` | `false` silences the type's failure and handover notices |
 | `sub_role` | the run's scope becomes `<agent_role>.<sub_role>` |
 
+**System prefix.** A ticket body may hold the line
+`<!-- pu: system prefix ends here -->`. Everything above it is written to a
+per-run file and passed with `--append-system-prompt-file`, so later runs
+with the same text read it from the prompt cache. Only the part below goes
+into the prompt. `prompt.txt` records both, and the file is removed when the
+run ends. A body without the marker runs as before. (PU 15739a55.)
+
+A type may also set `cache_ttl` (`5m` | `1h`), passed as
+`CLAUDE_CODE_PROMPT_CACHE_TTL`.
+
 **Scoped limits.** A run counts against its scope and every scope above it
 (`system.spec` → `system`). A scope over its limit holds only its own
 candidates. Set limits with `set_scope_limits` and read them with

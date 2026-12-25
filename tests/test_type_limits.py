@@ -261,3 +261,45 @@ def test_a_type_s_cache_ttl_is_passed_at_launch(tmp_path, store, body_store, mon
                             {"cache_ttl": "5m"},
                             runner.SessionResult(0, text=pipeline_report()))
     assert seen["cache_ttl"] == "5m"
+
+
+# -- a ticket's system prefix (PU 15739a55) --------------------------------
+
+
+def test_the_body_above_the_marker_becomes_the_system_prefix(
+        tmp_path, store, body_store, monkeypatch):
+    """Measured on the node 2026-12-25: a stable prefix passed with
+    --append-system-prompt-file is read back from cache across runs; inline
+    in the prompt it never is."""
+    from pu import pipeline, sessions
+    monkeypatch.setattr(pipeline.notify, "notify_owner", lambda *a, **k: None)
+    types = typestore.TypeStore(tmp_path / "types")
+    types.append(dict(BASE, enabled=True, claims={"kind": "research", "tags": ["px"]}))
+    uuid = store.add("audit", tags=["afk", "px"], kind="research")
+    body_store.set(uuid, "STABLE BRIEF\n" + pipeline.PREFIX_MARKER + "\nunit content\n")
+    seen = {}
+
+    def fake(**kw):
+        path = kw.get("append_system_prompt_file")
+        seen.update(kw, prefix=open(path, encoding="utf-8").read() if path else None)
+        return runner.SessionResult(0, text=pipeline_report())
+    session_store = sessions.SessionStore(tmp_path / "s")
+    pipeline.tick(store, body_store, session_store,
+                  pipeline.Path(__file__).resolve().parent.parent,
+                  tmp_path / "peers.json", tmp_path / "cost.json",
+                  session_runner=fake, type_store=types,
+                  tracker_path=tmp_path / "tracker.json")
+    assert seen["prefix"] == "STABLE BRIEF\n"
+    assert "unit content" in seen["prompt"] and "STABLE BRIEF" not in seen["prompt"]
+    assert not list((tmp_path / "prefixes").glob("*"))  # removed after the run
+    [run] = session_store.runs()
+    recorded = session_store.run(run["task_uuid"], run["run_id"])["prompt"]
+    assert "STABLE BRIEF" in recorded and "unit content" in recorded
+
+
+def test_a_body_without_the_marker_is_unchanged():
+    from pu import pipeline
+    assert pipeline.split_prefix("plain body") == (None, "plain body")
+    assert pipeline.split_prefix(None) == (None, None)
+    argv = runner.build_argv(append_system_prompt_file="/x/p.md")
+    assert argv[argv.index("--append-system-prompt-file") + 1] == "/x/p.md"

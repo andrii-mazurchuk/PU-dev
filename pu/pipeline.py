@@ -1190,6 +1190,38 @@ def session_timeout(environ=None) -> float:
     return value if value > 0 else DEFAULT_SESSION_TIMEOUT
 
 
+# A ticket body may start with a stable part meant for the system prompt
+# (PU 15739a55, Andrey 2026-12-25). Measured on the node: text passed with
+# --append-system-prompt-file is read back from the prompt cache by the next
+# run that carries the same text, while the same text inline in the prompt
+# never is -- the cache can only be reused at a message end. Generic: any
+# filer may use the marker, and a body without it runs exactly as before.
+PREFIX_MARKER = "<!-- pu: system prefix ends here -->"
+
+
+def split_prefix(body: str | None) -> tuple[str | None, str | None]:
+    """(system prefix, rest of the body), split at the first marker line."""
+    if not body:
+        return None, body
+    lines = body.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.strip() == PREFIX_MARKER:
+            prefix = "".join(lines[:i])
+            return (prefix or None), "".join(lines[i + 1:])
+    return None, body
+
+
+def _write_prefix(state_dir: Path | None, uuid: str, prefix: str | None) -> str | None:
+    """This run's prefix in a file of its own (named by the task, so no
+    other session reads it), removed when the run ends."""
+    if not prefix or state_dir is None:
+        return None
+    path = Path(state_dir) / "prefixes" / f"{uuid}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(prefix, encoding="utf-8", newline="\n")
+    return str(path)
+
+
 def _limits(stype) -> dict[str, Any]:
     """The per-type knobs, passed only when set, so a runner that predates
     them is called exactly as before."""
@@ -1215,15 +1247,34 @@ def _run_claimed(
     started = datetime.now(timezone.utc)
     queued = _queued_seconds(task, started)
 
+    prefix, body = split_prefix(body_store.get(task.uuid))
+
     def record(result, outcome, detail, failure_class=None):
-        _record_run(session_store, peers_path, task, stype, prompt, result,
+        # The record keeps everything the session was given, prefix included.
+        shown = (f"## System prefix (appended to the system prompt)\n\n{prefix}"
+                 f"\n---\n\n{prompt}" if prefix else prompt)
+        _record_run(session_store, peers_path, task, stype, shown, result,
                     outcome, detail, failure_class, queued)
 
-    prompt = build_prompt(task, body_store.get(task.uuid), unit_root,
+    prompt = build_prompt(task, body, unit_root,
                           agent_role=stype.agent_role,
                           role_description=role_description)
     if instructions:
         prompt = "\n\n---\n\n".join([instructions, prompt])
+    prefix_file = _write_prefix(state_dir, task.uuid, prefix)
+    try:
+        return _launch(store, task, stype, cwd, prompt, session_runner,
+                       mcp_bridge_url, mcp_store, record, prefix_file, state_dir)
+    finally:
+        if prefix_file:
+            try:
+                Path(prefix_file).unlink()
+            except OSError:
+                pass
+
+
+def _launch(store, task, stype, cwd, prompt, session_runner, mcp_bridge_url,
+            mcp_store, record, prefix_file, state_dir=None) -> TickResult:
 
     bridge = mcp_bridge_url
     close = stype.on_failure == "close"
@@ -1256,6 +1307,7 @@ def _run_claimed(
             mcp_bridge_url=bridge,
             **extra,
             **_limits(stype),
+            **({"append_system_prompt_file": prefix_file} if prefix_file else {}),
         )
     except Exception as exc:  # a launch failure must not strand the claim
         outcome, detail = _fail(
