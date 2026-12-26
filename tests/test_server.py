@@ -1141,3 +1141,22 @@ def test_a_run_stream_is_served_raw_over_http_and_is_no_tool(store, body_store, 
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_stats_serves_cached_aggregates_but_live_in_flight(base_url, monkeypatch):
+    # /stats must answer inside the proxy's 5 s: within STATS_MAX_AGE the
+    # aggregates are not recomputed, while in_flight is read every call.
+    from pu import pipeline, stats as stats_mod
+    calls = []
+    real = stats_mod.tasks
+    monkeypatch.setattr(stats_mod, "tasks", lambda *a, **k: calls.append(1) or real(*a, **k))
+    get(f"{base_url}/stats")
+    with pipeline._RUNNING_LOCK:
+        pipeline._RUNNING["t-cached"] = {"started_at": "2026-12-26T00:00:00+00:00"}
+    try:
+        _, payload = get(f"{base_url}/stats")
+    finally:
+        with pipeline._RUNNING_LOCK:
+            pipeline._RUNNING.pop("t-cached", None)
+    assert len(calls) == 1
+    assert payload["metrics"]["in_flight"] == 1

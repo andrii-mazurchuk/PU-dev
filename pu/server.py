@@ -8,6 +8,9 @@ oversight -- do not factor it out.
 from __future__ import annotations
 
 import json
+import os
+import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -676,6 +679,10 @@ ACTIONS = [
 ]
 
 
+# ponytail: 30 s of staleness on the aggregates; in_flight is always live.
+STATS_MAX_AGE = 30.0
+
+
 def make_handler(
     store: taskstore.TaskStore,
     body_store: bodies.BodyStore,
@@ -687,6 +694,11 @@ def make_handler(
     trigger_store=None,
     state_dir=None,
 ):
+    # The last computed /stats aggregates, shared by every request thread.
+    stats_cache: dict = {"metrics": None, "at": 0.0, "computed_at": None,
+                         "refreshing": False}
+    stats_lock = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "pu/0.1"
 
@@ -758,6 +770,47 @@ def make_handler(
             except OSError:
                 return {}
 
+        def _compute_stats(self) -> dict:
+            metrics = service.stats(store, body_store)
+            if session_store is not None:
+                metrics["gate"] = self._gate()
+                metrics["sessions"] = stats_mod.sessions(session_store)
+                metrics["triggers"] = stats_mod.triggers(
+                    trigger_store, store, session_store)
+                metrics["unit"] = stats_mod.unit(state_dir, metrics["gate"])
+            metrics["tasks"] = stats_mod.tasks(store)
+            return metrics
+
+        def _refresh_stats(self) -> None:
+            try:
+                metrics = self._compute_stats()
+                with stats_lock:
+                    stats_cache.update(
+                        metrics=metrics, at=time.monotonic(),
+                        computed_at=datetime.now(timezone.utc).isoformat())
+            finally:
+                stats_cache["refreshing"] = False
+
+        def _cached_stats(self) -> tuple[str, dict]:
+            """/stats must answer inside the proxy's 5 s (UNIT_STANDARDS,
+            "Work in flight"); the aggregates took that long on their own.
+            So it serves the last computed set and recomputes in the
+            background once that set is older than STATS_MAX_AGE. Only the
+            first call after a start computes inline."""
+            if stats_cache["metrics"] is None:
+                self._refresh_stats()
+            else:
+                with stats_lock:
+                    stale = (time.monotonic() - stats_cache["at"] > STATS_MAX_AGE
+                             and not stats_cache["refreshing"])
+                    if stale:
+                        stats_cache["refreshing"] = True
+                if stale:
+                    threading.Thread(target=self._refresh_stats,
+                                     daemon=True).start()
+            with stats_lock:
+                return stats_cache["computed_at"], stats_cache["metrics"]
+
         def _path_parts(self) -> tuple[list[str], dict[str, list[str]]]:
             parsed = urlparse(self.path)
             # Percent-decode every segment. A uuid is safe, but a project
@@ -807,17 +860,14 @@ def make_handler(
                     return self._json(200, record)
 
                 if parts == ["stats"]:
-                    metrics = service.stats(store, body_store)
-                    if session_store is not None:
-                        metrics["gate"] = self._gate()
-                        metrics["sessions"] = stats_mod.sessions(session_store)
-                        metrics["triggers"] = stats_mod.triggers(
-                            trigger_store, store, session_store)
-                        metrics["unit"] = stats_mod.unit(state_dir, metrics["gate"])
-                    metrics["tasks"] = stats_mod.tasks(store)
+                    computed_at, cached = self._cached_stats()
+                    # Read fresh on every call: the deploy guard decides on
+                    # in_flight, so it is never served from the cache.
+                    metrics = dict(cached, in_flight=len(pipeline.running()),
+                                   git_sha=os.environ.get("HOLONIC_GIT_SHA") or None)
                     return self._json(200, {
                         "unit": UNIT_NAME,
-                        "computed_at": datetime.now(timezone.utc).isoformat(),
+                        "computed_at": computed_at,
                         "metrics": metrics,
                     })
 
