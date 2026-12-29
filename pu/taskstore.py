@@ -29,9 +29,14 @@ ours. Choosing the uuid removes the race rather than narrowing it, and
 because the record travels on stdin it also escapes the command-line
 length limit (~30KB on Windows) and every quoting hazard.
 
-That is also why there is no write lock here. Taskwarrior does its own
-file locking, and ours would only have protected us from ourselves --
-which was never the risk once a second writer became real.
+**Every command runs under one process-wide lock.** Taskwarrior 2.6
+locks the file while it reads and again while it writes, never across
+both, and any command (an `export` too, through garbage collection) can
+write back what it read. Two at once lose updates: reproduced at 21 of 24
+completions lost with three threads exporting, and seen live on 12-27,
+when a resolved run's task kept its report but lost its `done` (ticket
+4f841991). Nearly every writer is this process -- its ticks, sessions and
+HTTP API -- so serialising here closes it.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ import os
 import re
 import shlex
 import subprocess
+import threading
 import uuid as uuid_module
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,6 +61,11 @@ from pu import records
 # `uda.kind.values` is the load-bearing line: with it, the binary refuses a
 # task carrying an unknown kind (exit 2, nothing written). Without it, an
 # unknown kind is silently accepted and PU has no session type for it.
+# ponytail: one lock for every store in the process, reads included (they
+# can write too). A `task` CLI run outside pu is not covered; a file lock
+# shared with it would be, if one ever writes concurrently again.
+_STORE_LOCK = threading.Lock()
+
 RC_SCHEMA: dict[str, str] = {
     "confirmation": "off",
     "verbose": "nothing",
@@ -304,7 +315,8 @@ class TaskStore:
 
     def run(self, args: Iterable[str], stdin: str | None = None) -> CommandResult:
         argv = self._argv(args)
-        result = self._runner(argv, stdin)
+        with _STORE_LOCK:
+            result = self._runner(argv, stdin)
         if result.returncode != 0:
             raise TaskError(argv, result.returncode, result.stderr, result.stdout)
         return result
