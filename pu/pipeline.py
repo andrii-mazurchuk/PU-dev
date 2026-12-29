@@ -1491,6 +1491,9 @@ def payload_body(trigger: dict, evaluation) -> str:
     return "\n".join(lines) + "\n"
 
 
+DEFAULT_MAX_PER_FIRE = 20
+
+
 def emit_due_work(
     trigger_store, store: taskstore.TaskStore, body_store: bodies.BodyStore,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
@@ -1564,7 +1567,22 @@ def emit_due_work(
             # `add` and before the cursor advances re-creates the task on
             # every tick. A cron schedule did exactly that once, through a
             # KeyError in here.
-            body = payload_body(trigger, evaluation)
+            # One task per item (ticket c60f76ae, Andrey 2026-12-29): a
+            # watch whose items are independent work. At most max_per_fire
+            # per fire; the rest stay unseen, so the next fetch takes them.
+            if emits.get("per_item") and evaluation.items:
+                cap = int(emits.get("max_per_fire") or DEFAULT_MAX_PER_FIRE)
+                kept, rest = evaluation.items[:cap], evaluation.items[cap:]
+                if rest:
+                    later = {triggers.item_id(i, trigger["source"]) for i in rest}
+                    evaluation = dataclasses.replace(
+                        evaluation, items=kept,
+                        seen_ids=tuple(s for s in evaluation.seen_ids
+                                       if s not in later))
+                batches = [dataclasses.replace(evaluation, items=(i,))
+                           for i in kept]
+            else:
+                batches = [evaluation]
             extra_fields = {}
             if emits.get("priority"):
                 extra_fields["priority"] = records.check_priority(
@@ -1577,22 +1595,24 @@ def emit_due_work(
             if stale:
                 extra_fields["expires"] = (moment + timedelta(
                     seconds=float(stale))).isoformat()
-            uuid = store.add(
-                triggers.fill_title(
-                    emits.get("title") or f"{name}: {evaluation.reason}",
-                    evaluation.items[0] if evaluation.items else None),
-                tags=tags,
-                kind=emits["kind"],
-                # The run namespace unless the trigger names a project of
-                # its own: a schedule firing daily would otherwise put a
-                # year of run-tasks into every task view.
-                project=emits.get("project") or records.RUNS_PROJECT,
-                trigger=name,
-                **extra_fields,
-            )
-            body_store.set(uuid, body)
-            emitted.append({"trigger": name, "task_uuid": uuid,
-                            "items": len(evaluation.items)})
+            bodies_ = [payload_body(trigger, b) for b in batches]
+            for batch, body in zip(batches, bodies_):
+                uuid = store.add(
+                    triggers.fill_title(
+                        emits.get("title") or f"{name}: {batch.reason}",
+                        batch.items[0] if batch.items else None),
+                    tags=tags,
+                    kind=emits["kind"],
+                    # The run namespace unless the trigger names a project of
+                    # its own: a schedule firing daily would otherwise put a
+                    # year of run-tasks into every task view.
+                    project=emits.get("project") or records.RUNS_PROJECT,
+                    trigger=name,
+                    **extra_fields,
+                )
+                body_store.set(uuid, body)
+                emitted.append({"trigger": name, "task_uuid": uuid,
+                                "items": len(batch.items)})
             fired_items = len(evaluation.items)
         elif evaluation.fired:
             # Fired with nothing to emit. Recorded rather than silent: a

@@ -188,6 +188,12 @@ def validated(record: dict[str, Any]) -> dict[str, Any]:
             records.check_priority(emits.get("priority"))
         except records.RecordError as exc:
             raise TriggerError(str(exc)) from None
+        if not isinstance(emits.get("per_item", False), bool):
+            raise TriggerError("emits.per_item is true or false")
+        cap = emits.get("max_per_fire")
+        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int)
+                                or cap < 1):
+            raise TriggerError("emits.max_per_fire is a positive whole number")
         stale = emits.get("stale_after_seconds")
         if stale is not None:
             try:

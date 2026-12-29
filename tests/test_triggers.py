@@ -981,3 +981,34 @@ def test_a_deleted_trigger_is_gone_from_listings_and_never_evaluated(tmp_path):
         service.delete_trigger(store, "posts")
     with pytest.raises(service.ServiceError):
         service.delete_trigger(store, "nobody")
+
+
+def test_per_item_emits_one_task_per_item_and_caps_a_fire(
+        store, body_store, tmp_path):
+    """Ticket c60f76ae: independent items are independent tasks. Past the
+    cap, the rest stay unseen and the next fire takes them."""
+    from pu import pipeline
+
+    trigger_store = triggers.TriggerStore(tmp_path)
+    trigger_store.append(emitting(emits={
+        "kind": "research", "per_item": True, "max_per_fire": 2,
+        "title": "page {id}"}))
+    feed = json_source([{"id": "a"}, {"id": "b"}, {"id": "c"}])
+
+    first = pipeline.emit_due_work(trigger_store, store, body_store,
+                                   now=at(), fetch=feed)
+    assert [store.get(e["task_uuid"]).description for e in first] == ["page a", "page b"]
+    body = body_store.get(first[0]["task_uuid"])
+    assert '"a"' in body and '"b"' not in body
+    second = pipeline.emit_due_work(trigger_store, store, body_store,
+                                    now=at(3600), fetch=feed)
+    assert [store.get(e["task_uuid"]).description for e in second] == ["page c"]
+    assert pipeline.emit_due_work(trigger_store, store, body_store,
+                                  now=at(7200), fetch=feed) == ()
+
+
+def test_per_item_and_its_cap_are_validated(tmp_path):
+    for emits in ({"kind": "research", "per_item": "yes"},
+                  {"kind": "research", "max_per_fire": 0}):
+        with pytest.raises(triggers.TriggerError):
+            triggers.TriggerStore(tmp_path).append(emitting(emits=emits))
