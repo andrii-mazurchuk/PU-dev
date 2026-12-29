@@ -21,11 +21,41 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 PAUSE_FILE = "paused.json"
+
+# Drain before a deploy (UNIT_STANDARDS.md, ticket f8b57a50): no new
+# launches while it holds; running sessions finish. In memory on purpose --
+# the recreate that follows a deploy always ends it, and it expires on its
+# own so a deploy killed mid-way cannot leave pu idle. Not the kill switch:
+# that one is Andrey's and survives restarts.
+_DRAIN: dict[str, Any] = {}
+_DRAIN_LOCK = threading.Lock()
+
+
+def set_drain(value: bool, by: str = "", ttl_s: float | None = None) -> dict[str, Any]:
+    with _DRAIN_LOCK:
+        _DRAIN.clear()
+        if value:
+            _DRAIN.update(by=by, since=_now(),
+                          until=time.monotonic() + float(ttl_s or 4500))
+    return {"draining": value}
+
+
+def draining() -> dict[str, Any] | None:
+    """{by, since} while a drain holds, None otherwise."""
+    with _DRAIN_LOCK:
+        if not _DRAIN:
+            return None
+        if time.monotonic() >= _DRAIN["until"]:
+            _DRAIN.clear()
+            return None
+        return {"by": _DRAIN["by"], "since": _DRAIN["since"]}
 TICK_LOG = "ticks.jsonl"
 
 # ponytail: trimmed by line count on write, not by age. A deduplicated log

@@ -1160,3 +1160,29 @@ def test_stats_serves_cached_aggregates_but_live_in_flight(base_url, monkeypatch
             pipeline._RUNNING.pop("t-cached", None)
     assert len(calls) == 1
     assert payload["metrics"]["in_flight"] == 1
+
+
+def test_drain_route_and_stats_flag_keep_running_sessions_counted(base_url):
+    from urllib.request import Request
+    from pu import control, pipeline
+
+    def post(body):
+        req = Request(f"{base_url}/drain", data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(req) as resp:
+            return resp.status, json.loads(resp.read())
+
+    with pipeline._RUNNING_LOCK:
+        pipeline._RUNNING["t-drain"] = {"started_at": "2026-12-29T00:00:00+00:00"}
+    try:
+        assert post({"drain": True, "by": "deploy", "ttl_s": 4500}) == (200, {"draining": True})
+        _, payload = get(f"{base_url}/stats")
+        assert payload["metrics"]["draining"] is True
+        assert payload["metrics"]["in_flight"] == 1
+        assert post({"drain": False, "by": "deploy"}) == (200, {"draining": False})
+        _, payload = get(f"{base_url}/stats")
+        assert payload["metrics"]["draining"] is False
+    finally:
+        control.set_drain(False)
+        with pipeline._RUNNING_LOCK:
+            pipeline._RUNNING.pop("t-drain", None)

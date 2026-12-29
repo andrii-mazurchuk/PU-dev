@@ -974,6 +974,13 @@ def _tick(
     emitted = emit_due_work(trigger_store, store, body_store, now,
                             resumed_at=control.resumed_at(tracker_path.parent))
 
+    drain = control.draining()
+    if drain:
+        return TickResult(
+            ran=False, emitted=emitted,
+            reason=f"draining for a deploy since {drain['since']}"
+                   + (f" ({drain['by']})" if drain["by"] else ""))
+
     # The ceiling, checked inside the lock like the gates: a launch decided
     # here is a launch counted here.
     ceiling = _ceiling(policy, session_store, moment.strftime("%Y-%m-%d"),

@@ -864,7 +864,8 @@ def make_handler(
                     # Read fresh on every call: the deploy guard decides on
                     # in_flight, so it is never served from the cache.
                     metrics = dict(cached, in_flight=len(pipeline.running()),
-                                   git_sha=os.environ.get("HOLONIC_GIT_SHA") or None)
+                                   git_sha=os.environ.get("HOLONIC_GIT_SHA") or None,
+                                   draining=bool(control.draining()))
                     return self._json(200, {
                         "unit": UNIT_NAME,
                         "computed_at": computed_at,
@@ -1119,6 +1120,17 @@ def make_handler(
                             state_dir, payload.get("max")))
                     except ValueError as exc:
                         raise service.ServiceError(str(exc)) from None
+
+                if parts == ["drain"]:
+                    if not isinstance(payload.get("drain"), bool):
+                        raise service.ServiceError("drain must be true or false")
+                    ttl = payload.get("ttl_s")
+                    if ttl is not None and (isinstance(ttl, bool)
+                                            or not isinstance(ttl, (int, float))
+                                            or ttl <= 0):
+                        raise service.ServiceError("ttl_s must be a positive number")
+                    return self._json(200, control.set_drain(
+                        payload["drain"], str(payload.get("by") or ""), ttl))
 
                 if parts == ["pause"]:
                     if state_dir is None:
